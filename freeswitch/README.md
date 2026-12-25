@@ -1,24 +1,24 @@
 # FreeSWITCH side of the voice-agent prototype
 
-FreeSWITCH 1.11.4 with mod_earshot, mod_lua and mod_curl, built from pinned commits with no SignalWire token. It answers a call, asks a dispatcher for a worker, streams the call audio to that worker over a WebSocket, and falls back to a tone if no worker connects.
+FreeSWITCH 1.11.4 with mod_earshot, mod_lua and mod_curl, built from pinned commits with no SignalWire token. It answers a call, asks a dispatcher for a worker, streams the audio to that worker over a WebSocket, and falls back to a tone if no worker connects.
 
 Status: built and run on a podman machine (macOS, libkrun, arm64) on 2026-12-24. Against this image, `make verify-live` passes 16/16 checks (the compose stack, see ../docs/real-call.md) and `uv run pytest -m live` passes 6 of 6 tests (a standalone container, below).
 
 ## Build and run
 
-The whole stack, from the repo root:
+Whole stack, from the repo root:
 
 ```sh
 scripts/init_env.sh && podman compose up -d --build     # builds fsva-freeswitch:1.11.4
 ```
 
-The image alone, for the live tests below:
+Image alone, for the live tests below:
 
 ```sh
 podman build --network=host -t fsva-freeswitch:1.11.4 -f freeswitch/Containerfile freeswitch
 ```
 
-`--network=host` on the build: on the test machine apt crawled at a few KB/s over the build bridge network and ran at full speed with host networking.
+`--network=host` on the build: on the test machine apt ran at a few KB/s over the build bridge network and at full speed with host networking.
 
 ## Live tests (`pytest -m live`)
 
@@ -39,12 +39,12 @@ The tests run a worker in-process on the host and make FreeSWITCH call itself: l
    uv run pytest -m live
    ```
 
-- **Why `FSVA_EXT_IP=auto`.** A self-call arrives from the container's own IP. `freeswitch.xml` treats that IP as outside (a podman machine delivers published ports from it), so FreeSWITCH puts `ext-rtp-ip` and `ext-sip-ip` in SDP and Contact. With the default 127.0.0.1 the ACK and RTP go to an address nothing listens on, and the worker hears nothing. `auto` makes both the container IP. The ACL and port bindings do not change. The tests fail fast when it is not set.
+- **`FSVA_EXT_IP=auto`.** A self-call arrives from the container's own IP. `freeswitch.xml` treats that IP as outside (a podman machine delivers published ports from it), so FreeSWITCH puts `ext-rtp-ip` and `ext-sip-ip` in SDP and Contact. With the default 127.0.0.1 the ACK and RTP go to an address nothing listens on and the worker hears nothing. `auto` sets both to the container IP. The ACL and port bindings do not change. The tests fail fast when it is unset.
 - **WAVs.** The tests make `question.wav`, `person.wav` and `barge.wav` with macOS `say` and copy them into the container. Without `say` they skip.
 - **Other container name.** Set `FSVA_LIVE_CONTAINER`.
-- **Needs** Ollama with `llama3.2` at localhost:11434, Whisper `base.en` and `models/silero_vad.onnx` (`scripts/fetch_models.sh`). Without Kokoro files the worker speaks with `say`.
+- **Needs:** Ollama with `llama3.2` at localhost:11434, Whisper `base.en` and `models/silero_vad.onnx` (`scripts/fetch_models.sh`). Without Kokoro files the worker speaks with `say`.
 
-A call by hand, with the tests' WAVs in the container. Use ext 5001 instead of 5000 to skip the dispatcher.
+A call by hand, with the tests' WAVs in the container. Use ext 5001 to skip the dispatcher.
 
 ```sh
 IP=$(podman exec fsva-c1-freeswitch sh -c 'fs_cli -p "$FSVA_ESL_PASSWORD" -x "global_getvar local_ip_v4"')
@@ -74,7 +74,8 @@ podman exec fsva-c1-freeswitch sh -c "fs_cli -p \"\$FSVA_ESL_PASSWORD\" -x 'orig
 
 ## Security notes
 
-- **No token in the dialplan.** The dialplan executor logs each app with its expanded data at INFO and copies it into CHANNEL_EXECUTE events. Both ext 5000 and 5001 therefore set `EARSHOT_AUTH` from Lua (`fsva_place.lua`, `fsva_direct.lua`), which does not go through the executor.- **Keep the console log level at `info`.** mod_curl logs the POST body and request headers (the dispatcher key) at DEBUG (`mod_curl.c:246`, `262`). Do not run `console loglevel debug` or add debug to `console.conf` on a real deployment.
+- **No token in the dialplan.** The dialplan executor logs each app with its expanded data at INFO and copies it into CHANNEL_EXECUTE events. Both ext 5000 and 5001 therefore set `EARSHOT_AUTH` from Lua (`fsva_place.lua`, `fsva_direct.lua`), which does not go through the executor.
+- **Keep the console log level at `info`.** mod_curl logs the POST body and request headers (the dispatcher key) at DEBUG (`mod_curl.c:246`, `262`). Do not run `console loglevel debug` or add debug to `console.conf` on a real deployment.
 - **Exposure.** The event socket listens on 127.0.0.1 inside the container and is not published. SIP and RTP are published on the host loopback only. The sofia profile rejects INVITEs from outside 127/8, 10/8, 172.16/12 and 192.168/16.
 - **No passwords in the repo.** The ESL password comes from `FSVA_ESL_PASSWORD`. If it is unset, FreeSWITCH picks a random one and the event socket is unusable.
 

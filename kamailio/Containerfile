@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Test front for the "kamailio" compose profile: caller -> Kamailio -> FreeSWITCH. Debian package only, no TLS or DB modules.
+#   podman build -t fsva-kamailio:0.1.0 -f kamailio/Containerfile kamailio
+# Same pinned Debian as freeswitch/Containerfile: refresh both together (see the comment there).
+#
+# hadolint global ignore=DL3008,DL3066
+# DL3008: the base is pinned by digest, and Debian mirrors drop superseded versions, so apt pins break builds.
+# DL3066: the kamailio user comes from the Debian package, which allocates its uid at install.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends kamailio \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY kamailio.cfg /etc/kamailio/kamailio.cfg
+
+USER kamailio
+# -DD: stay in the foreground; -E: log to stderr. Small shared memory: this front carries a few test calls.
+CMD ["kamailio", "-DD", "-E", "-f", "/etc/kamailio/kamailio.cfg", "-m", "64", "-M", "4"]

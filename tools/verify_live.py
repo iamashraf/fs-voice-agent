@@ -1,7 +1,7 @@
 """make verify-live: bring up the compose stack, place real SIP calls, check the result, bring it down.
 
 Needs only podman (or docker) with compose. The caller runs inside the compose network.
-Checks: a spoken question gets an answer, a barge-in cuts the answer, and with the worker stopped
+Checks: a call through Kamailio from the host answers and reaches the worker, a spoken question gets an answer, a barge-in cuts the answer, and with the worker stopped
 or killed mid-call the caller is sent to the fallback tone. Exit 0 only if every row passes.
 """
 
@@ -37,7 +37,8 @@ ENGINE = engine()
 COMPOSE = [ENGINE, "compose"]
 # PODMAN_COMPOSE_WARNING_LOGS hides the "external compose provider" banner. COMPOSE_PROFILES is forced to fake:
 # with "real" in .env there is no "worker" service, and this check uses the scripted providers anyway.
-ENV = {**os.environ, "PODMAN_COMPOSE_WARNING_LOGS": "false", "COMPOSE_PROFILES": "fake"}
+# "kamailio" adds the SIP front used by the through-Kamailio calls.
+ENV = {**os.environ, "PODMAN_COMPOSE_WARNING_LOGS": "false", "COMPOSE_PROFILES": "fake,kamailio"}
 
 
 def run(args: list[str], timeout: float = 600, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -81,6 +82,19 @@ def call(scenario: str, label: str, timeout_s: float = 20) -> dict[str, bool]:
     return res
 
 
+def call_via_kamailio() -> None:
+    """Dial 127.0.0.1:5060 from the host, as a softphone would: Kamailio relays to FreeSWITCH, media uses the published RTP range."""
+    p = subprocess.run(
+        [sys.executable, "tools/sip_call.py", "--target", "127.0.0.1:5060", "--scenario", "conversation"],
+        cwd=ROOT, capture_output=True, text=True, timeout=90, env=ENV,
+    )  # fmt: skip
+    print(p.stdout + p.stderr, end="")
+    m = re.search(r"^RESULT (\{.*\})$", p.stdout, re.M)
+    res: dict[str, bool] = json.loads(m.group(1)) if m else {"caller ran": False}
+    for name in ("call answered", "greeting audible", "reply audible"):
+        row(f"via kamailio: {name}", res.get(name, False))
+
+
 def logs(service: str) -> str:
     p = compose("logs", "--no-log-prefix", service)
     return p.stdout + p.stderr
@@ -109,11 +123,12 @@ def main() -> int:
             "stack starts", up.returncode == 0, "" if up.returncode == 0 else up.stderr[-300:].strip()
         ):
             return report()
-        healthy = wait_healthy(["freeswitch", "dispatcher", "worker"])
+        services = ["freeswitch", "dispatcher", "worker", "kamailio"]
+        healthy = wait_healthy(services)
         row(
-            "freeswitch, dispatcher, worker healthy",
+            "freeswitch, dispatcher, worker, kamailio healthy",
             healthy,
-            "" if healthy else str({s: health(s) for s in ("freeswitch", "dispatcher", "worker")}),
+            "" if healthy else str({s: health(s) for s in services}),
         )
         if not healthy:
             return report()
@@ -124,6 +139,10 @@ def main() -> int:
         row("worker log: call_started", bool(events(w, "call_started")))
         row("worker log: audio_heard_ms on a turn", any("audio_heard_ms" in e for e in events(w, "turn")))
         row("worker log: interruption (barge-in)", bool(events(w, "interruption")))
+
+        started = len(events(logs("worker"), "call_started"))
+        call_via_kamailio()
+        row("via kamailio: worker log: call_started", len(events(logs("worker"), "call_started")) > started)
 
         compose("stop", "worker")
         call("wait-end", "fallback, worker stopped", 15)

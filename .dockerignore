@@ -10,4 +10,3 @@ __pycache__
 .ruff_cache
 .ref
 .archify
-docs/decisions

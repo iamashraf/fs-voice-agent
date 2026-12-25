@@ -1,6 +1,28 @@
 # Place a real call
 
-Dial the agent from a SIP softphone or a command-line caller. The default stack uses fake providers, so you hear beeps instead of speech and the agent answers a fixed script. This page covers local calls first, then how to expose the stack safely.
+Dial the agent from a browser page, a SIP softphone or a command-line caller. The default stack uses fake providers: you hear beeps and the agent answers a fixed script.
+
+## Talk to the agent in your browser
+
+```sh
+make demo        # starts the stack, then serves the page on http://localhost:8088
+make demo-down   # stops the stack (Ctrl-C first stops the page)
+```
+
+1. Open http://localhost:8088 in Chrome on the same machine as the stack.
+2. Press Call and allow the microphone.
+3. Speak. The agent answers with beeps ([What to expect](#what-to-expect)). Two meters show your microphone and the agent's audio.
+
+How it works:
+
+- `web/index.html` uses JsSIP to send SIP over a plain WebSocket to FreeSWITCH on `127.0.0.1:5066`. Audio runs over WebRTC (DTLS-SRTP, PCMU).
+- FreeSWITCH makes a self-signed DTLS certificate at each start, in a tmpfs. No certificate is in the repo.
+- Chrome offers its LAN address as the ICE candidate. FreeSWITCH accepts private addresses only (`apply-candidate-acl` is `rfc1918.auto`). With no private address, for example offline, the call should fail with "Incompatible SDP" (not tested): use a softphone instead.
+- The first `make demo` builds FreeSWITCH, which takes a few minutes. If the page cannot reach FreeSWITCH, wait: JsSIP reconnects by itself.
+
+Verified on 2026-12-25 (macOS, podman) with headless Chrome and a fake microphone file: the call connected over PCMU, Chrome received 842 RTP packets from the agent in 16 s with audioLevel up to 0.09, and the worker logged two committed caller turns. Firefox and Safari were not tested.
+
+> **Security.** Every port, including the page server's, binds to 127.0.0.1. SIP has no authentication (`auth-calls=false`) and the WebSocket is plain `ws`, not `wss`. Never publish 5066 or 5080 on a LAN or public address: anyone who reaches them can start agent calls. FreeSWITCH does not check the WebSocket Origin, so while the stack runs any web page open in your browser may be able to start calls through `ws://127.0.0.1:5066`. It cannot dial out or register, but it can use your CPU and models. Run `make demo-down` when you finish.
 
 ## Start the stack
 
@@ -9,9 +31,9 @@ make up                        # scripts/init_env.sh, then podman compose up -d 
 podman compose ps              # wait until freeswitch, dispatcher and worker are healthy
 ```
 
-- SIP listens on `127.0.0.1:5080/udp`. RTP uses `127.0.0.1:16384-16484/udp`.
+- SIP listens on `127.0.0.1:5080/udp`, and SIP over WebSocket on `127.0.0.1:5066/tcp`. RTP uses `127.0.0.1:16384-16484/udp`.
 - Extension `5000` is the agent. It needs no login.
-- The first build compiles FreeSWITCH and takes a few minutes. Later starts take seconds.
+- The first build compiles FreeSWITCH and takes a few minutes.
 - Docker works too: replace `podman compose` with `docker compose`.
 
 ## A. Softphone on the same machine
@@ -34,11 +56,11 @@ Settings that matter:
 
 - Linphone: type the full SIP address in the dialer. No account is needed for a direct call.
 - Zoiper and MicroSIP: if the app insists on an account, make one with any user name, domain `127.0.0.1:5080` and registration off. In MicroSIP you can also dial the full address once "allow IP calls" is on.
-- These apps were not run for this guide. The same port and settings were exercised with `tools/sip_call.py` from the host (see below).
+- Linphone, Zoiper and MicroSIP were not run. baresip 1.1.0 was ([below](#b-command-line)).
 
 ## B. Command line
 
-No install needed. This caller speaks SIP and RTP itself and prints PASS or FAIL per check:
+`tools/sip_call.py` speaks SIP and RTP itself and prints PASS or FAIL per check:
 
 ```sh
 uv run python tools/sip_call.py --target 127.0.0.1:5080
@@ -50,12 +72,15 @@ From inside the compose network (what `make verify-live` does):
 podman compose --profile test run --rm caller
 ```
 
-With a softphone program you already have (not run here, commands from each tool's documented options):
+baresip needs a local account line, even with no registration. Without it, it says `could not find UA`:
 
 ```sh
-pjsua --null-audio --no-tcp sip:5000@127.0.0.1:5080
+mkdir -p ~/.baresip && echo '<sip:demo@127.0.0.1>;regint=0;audio_codecs=PCMU,PCMA' >> ~/.baresip/accounts
 baresip -e "/dial sip:5000@127.0.0.1:5080"
 ```
+
+- Tested on 2026-12-25: baresip 1.1.0 (Debian trixie) in a container on the compose network, dialing `freeswitch:5080` with a WAV file as the microphone. The call was answered over PCMU, the worker committed two caller turns, and baresip recorded the agent tones.
+- pjsua was not run: `pjsua --null-audio --no-tcp sip:5000@127.0.0.1:5080`.
 
 ## What to expect
 
@@ -84,7 +109,9 @@ FreeSWITCH log (`podman compose logs -f freeswitch`): `New Channel sofia/fsva/..
 
 ## Real models
 
-The `real` profile runs Whisper and Kokoro in the worker container and Ollama on the host (`ollama pull llama3.2`, port 11434). The container reaches Ollama at `host.containers.internal`. Put the two Kokoro files in the `models` volume before the first start, or the worker exits with `no TTS` and restarts:
+The `real` profile runs Whisper and Kokoro in the worker container and Ollama on the host (`ollama pull llama3.1:8b`, port 11434). The container reaches Ollama at `host.containers.internal`. The default model needs about 7 GB of RAM: on a 16 GB class machine, stop other loaded models first (`ollama ps`, `ollama stop <name>`).
+
+Put the two Kokoro files in the `models` volume before the first start, or the worker exits with `no TTS` and restarts:
 
 ```sh
 COMPOSE_PROFILES=real podman compose create models-init
@@ -94,10 +121,10 @@ COMPOSE_PROFILES=real podman compose up -d --build   # or set COMPOSE_PROFILES=r
 ```
 
 - models-init adds `silero_vad.onnx` to the same volume. Whisper `base.en` downloads into the `hf-cache` volume when the worker starts.
-- The worker logs `providers stt=whisper:base.en llm=ollama:llama3.2 tts=kokoro vad=silero` when all models loaded.
+- The worker logs `providers stt=whisper:base.en llm=ollama:llama3.1:8b tts=kokoro vad=silero` when all models loaded.
 - Stop it with `COMPOSE_PROFILES=real podman compose down`.
 
-Call it with recorded speech instead of the tone. The WAVs must be 8 kHz mono 16-bit; `--save` keeps what the agent said:
+Call it with recorded speech. The WAVs must be 8 kHz mono 16-bit. `--save` keeps what the agent said:
 
 ```sh
 say --data-format=LEI16@8000 -o q.wav "What time do you open on Saturday?"
@@ -108,22 +135,39 @@ uv run python tools/sip_call.py --scenario ask --wav q.wav --save agent.wav --re
 
 ### Measured on real models
 
-Compose `real` profile on an Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Models: Whisper base.en, Ollama llama3.2 (3B, Q4_K_M), Kokoro v1.0. Three calls from `tools/sip_call.py` on 2026-12-24.
+Compose `real` profile on an Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Models: Whisper base.en, Ollama llama3.1:8b, Kokoro v1.0, model already loaded. Two 8-turn `ask` calls from `tools/sip_call.py` on 2026-12-24.
 
 | Turn | stt final | LLM first token | TTS first audio | audio heard |
 |---|---|---|---|---|
-| first turn after start | 0.72 s | 2.28 s | 4.20 s | 4.22 s |
-| 5 later turns, median | 0.68 s | 0.97 s | 1.47 s | 1.48 s |
-| 5 later turns, range | 0.64 to 0.82 s | 0.89 to 1.11 s | 1.34 to 2.14 s | 1.34 to 2.14 s |
+| first turn, run 1 / run 2 | 0.68 / 0.67 s | 1.05 / 1.04 s | 2.34 / 1.66 s | 2.36 / 1.68 s |
+| 7 later turns, median, run 1 / run 2 | 0.65 / 0.64 s | 1.34 / 1.33 s | 2.04 / 2.04 s | 2.04 / 2.04 s |
+| 7 later turns, max, run 1 / run 2 | 0.67 / 0.91 s | 1.38 / 1.60 s | 2.50 / 2.42 s | 2.50 / 2.42 s |
 
-- All times run from the end of caller speech. `speech_end` is set back by the endpointing silence, so the wait for end of turn is inside every column. Every measured turn ran one tool call before the reply text, and the LLM column includes it.
-- Whisper transcribed every caller line exactly. Whisper on the saved agent audio heard sensible answers, such as "Our Acme Store hours on Saturdays are from 9 a.m. to 6 p.m."
-- Barge-in: the caller spoke 1.6 s into a long answer. Playout stopped 0.28 s later, the turn logged `interruption` and `outcome: cancelled`, and the agent answered the new question. The `[interrupted]` history mark is checked by `pytest -m live`, not by these logs.
+- All times run from the end of caller speech. `speech_end` is set back by the endpointing silence, so the wait for end of turn is inside every column. Only the final goodbye turn ran a tool call (`end_call`); the caller asking for a person ran `transfer_to_person`. No other turn called a tool.
+- Whisper heard each caller line correctly, with two small wording changes ("What about Saturday? What time do you close?", "And what was the address again?"). Both runs answered every fact right: closed Sunday, 6 p.m. Saturday, 12 Example Street, 30 days with a receipt, US shipping only, no answer on gift cards, the address again from history, then `end_call` and a hangup. The transfer call logged `transfer_to_person`. A barge-in call logged one interruption and the follow-up answer ran no tool.
+- Barge-in: the caller spoke 1.6 s into a long answer. Playout stopped 0.28 s later, the turn logged `interruption` and `outcome: cancelled`, and the agent answered the new question. `pytest -m live` checks the `[interrupted]` history mark, not these logs.
+
+## Through Kamailio (optional)
+
+The `kamailio` compose profile puts Kamailio in front of FreeSWITCH: caller, Kamailio, FreeSWITCH, worker. It is a test front, not an SBC. It relays INVITE, ACK, BYE and CANCEL, answers OPTIONS, and does no authentication.
+
+```sh
+make env
+COMPOSE_PROFILES=fake,kamailio podman compose up -d --build
+uv run python tools/sip_call.py --target 127.0.0.1:5060 --scenario conversation
+```
+
+- Dial `sip:5000@127.0.0.1:5060` from a softphone. The host port is `127.0.0.1:5060/udp`. Audio still uses `127.0.0.1:16384-16484/udp`.
+- FreeSWITCH sees Kamailio's fixed address `172.29.77.250` as the source. `freeswitch.xml` lists it as outside the local network, so FreeSWITCH offers `FSVA_EXT_IP` for audio, the same as for a call straight to 5080. Without that entry the offer holds a container address and the call has no sound.
+- Only host callers are supported. A caller container on the compose network would be told `FSVA_EXT_IP` too. Call 5080 directly from there.
+- Kamailio puts `127.0.0.1:5060` in Record-Route. `FSVA_BIND_IP` must stay on loopback for this profile. A BYE that FreeSWITCH starts reaches the caller only when the caller can be reached from Kamailio.
+- `make verify-live` runs one call through Kamailio.
+
 ## Beyond localhost
 
-The defaults accept calls from this machine only. Opening the stack up makes extension 5000 callable by anyone who can reach the port.
+The defaults accept calls from this machine only. Opening the stack up lets anyone who can reach the port call extension 5000.
 
-> **Warning.** The SIP profile has `auth-calls=false`: a caller needs no password. The only gates are the published address and the inbound ACL (`fsva_in` in `freeswitch/conf/freeswitch.xml`), which allows 127/8, 10/8, 172.16/12 and 192.168/16. Never publish this on a public address and never widen the ACL to `0.0.0.0/0`. Callers could then start unlimited agent calls on your CPU, your models and your API bills. The dialplan has no outbound dialing, so it cannot place paid calls, but it can still be exhausted.
+> **Warning.** The SIP profile has `auth-calls=false`: a caller needs no password. The only gates are the published address and the inbound ACL (`fsva_in` in `freeswitch/conf/freeswitch.xml`), which allows 127/8, 10/8, 172.16/12 and 192.168/16. Never publish this on a public address and never widen the ACL to `0.0.0.0/0`: callers could start agent calls that use your CPU, models and API credit. The dialplan has no outbound dialing, so it cannot place paid calls, but it can be exhausted.
 
 For a phone on your LAN:
 
@@ -131,7 +175,7 @@ For a phone on your LAN:
 2. `podman compose up -d` to recreate the containers.
 3. Point the phone at `sip:5000@<that address>:5080`.
 
-`FSVA_EXT_IP` is the address FreeSWITCH writes into its audio offer. If it is wrong you get a call that connects with no sound, which is the failure to look for first.
+`FSVA_EXT_IP` is the address FreeSWITCH writes into its audio offer. A wrong value gives a call that connects with no sound.
 
 For the internet (not tested):
 

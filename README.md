@@ -1,6 +1,6 @@
 # fs-voice-agent: a self-hosted voice agent for FreeSWITCH
 
-Python asyncio. Own turn-taking and barge-in. Local speech models by default. No Pipecat or LiveKit.
+Python asyncio. Own turn-taking and barge-in. Local speech models by default.
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
@@ -9,9 +9,7 @@ Python asyncio. Own turn-taking and barge-in. Local speech models by default. No
 
 A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earshot](https://github.com/wiringai/mod_earshot) streams the audio over one WebSocket to a Python worker. The worker listens, thinks, speaks, can be interrupted, and can hand the caller to a person.
 
-## Why
-
-Most FreeSWITCH voice-AI projects are Go, Rust or Node platforms, or C++ modules with no agent layer. The Python voice frameworks are not FreeSWITCH-native. This repo is a small, readable Python runtime for the gap: the session, turn-taking, interruption and call placement are written here, and it runs with no API keys.
+This repo writes the session, turn-taking, interruption and call placement itself. It runs with no API keys.
 
 ## What it does
 
@@ -30,9 +28,11 @@ git clone https://github.com/iamashraf/fs-voice-agent && cd fs-voice-agent
 make verify        # lint, types, unit, contract and socket tests. No containers.
 make verify-live   # builds the stack, places real SIP calls, prints PASS/FAIL, tears down
 make up            # keep the stack running, then dial it: docs/real-call.md
+make demo          # same, plus a browser softphone on http://localhost:8088
+# optional SIP front (Kamailio) on 127.0.0.1:5060: docs/real-call.md#through-kamailio-optional
 ```
 
-`make verify-live` dials extension 5000 and checks that the agent answered, a barge-in cut the answer, and the caller reached the fallback when the worker was stopped or killed. The first run builds FreeSWITCH, which takes a few minutes. The default stack uses fake providers: scripted words in, a tone out.
+`make verify-live` dials extension 5000 and checks that the agent answered, a barge-in cut the answer, and the caller reached the fallback when the worker was stopped or killed. The first run builds FreeSWITCH, which takes a few minutes.
 
 ## Architecture
 
@@ -62,22 +62,31 @@ Set `COMPOSE_PROFILES=real` in `.env` for the local models. Setup and model file
 | `make verify` | 110 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 16 of 16 checks pass on fake providers |
 | `pytest -m live` | 6 of 6 pass with local models (Whisper base.en, Ollama llama3.2, Kokoro or macOS `say`) |
-| Real SIP call, compose `real` profile | 3 calls with recorded speech: answers and barge-in work (Whisper base.en, llama3.2, Kokoro) |
-| Latency, speech end to first mark echo | median 1.48 s over 5 warm turns (1.34 to 2.14 s), 4.22 s on the first turn after start. Apple M5 Pro Mac, CPU only |
+| Real SIP call, compose `real` profile | 5 calls with recorded speech (Whisper base.en, llama3.1:8b, Kokoro): two 8-turn Q&A calls with every fact right, a transfer, a barge-in, a hangup on goodbye |
+| Latency, speech end to first mark echo | median 2.04 s over 7 warm turns in each of two calls (max 2.50 s), 1.68 to 2.36 s on the first turn with the model loaded. Apple M5 Pro Mac, CPU only |
 | Fallback after worker killed mid-call | about 3 s |
 | Fallback with no dispatcher | under 1 s |
 
-The latency figures are one machine and six turns. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
+The latency figures are one machine and two calls. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
 
 ## Known limits
 
 - The clone-and-run checks use fake providers. They prove the audio path, barge-in and failover, not speech quality.
 - Calls with the real local models were run on macOS with podman only, in containers and on the host. Linux, plain Docker and a GUI softphone are untested.
 - SIP is unauthenticated on localhost. Do not expose it as is: see [docs/real-call.md](docs/real-call.md).
-- The small default model (llama3.2, 3B) sometimes calls `end_call`, `transfer_to_person` or `account_status` when it should just answer. A larger model or a stricter prompt avoids this.
+- The default model (llama3.1:8b) needs about 7 GB of RAM. On a 16 GB class machine, stop other loaded Ollama models first.
+- 8B models over-call tools, so `end_call` and `transfer_to_person` carry a `when=` regex on the caller words and `account_status` carries `spoken=`. The keyword guard is English only.
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
 - A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute cap staying cancelled after a transfer is not tested.
+
+## Future work
+
+None of this is built.
+
+- **Framework worker:** run a Pipecat or LiveKit Agents pipeline behind the `CallAudio` transport. FreeSWITCH, the dispatcher and the fallback path stay unchanged.
+- **Compare turn-taking:** run the same calls through a framework pipeline and the built-in VAD and end-of-turn rules, then compare latency and barge-in.
+- **Provider adapters:** wrap framework STT, LLM and TTS plugins in the `SpeechToText`, `LanguageModel` and `TextToSpeech` interfaces.
 
 ## Security
 
@@ -85,7 +94,7 @@ The latency figures are one machine and six turns. Stage times: [docs/real-call.
 - Every container on a podman machine can reach a worker bound to `127.0.0.1` through `host.containers.internal`. The per-call token is the gate.
 - The dispatcher API needs the `X-Fsva-Key` header. Keep it on a private network and use `wss://` across hosts.
 - Logs hold no transcripts, audio or numbers unless `FSVA_LOG_TRANSCRIPTS=1`, which logs a warning at start.
-- Keep the FreeSWITCH log level at `info`: `mod_curl` logs request headers at DEBUG.
+- The browser softphone (`ws://127.0.0.1:5066`) has no Origin check: see [docs/real-call.md](docs/real-call.md#talk-to-the-agent-in-your-browser). Keep the FreeSWITCH log level at `info`: `mod_curl` logs request headers at DEBUG.
 - Secrets come from the environment. `scripts/init_env.sh` writes an untracked `.env`. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Layout

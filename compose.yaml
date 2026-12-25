@@ -38,6 +38,7 @@ services:
       - /usr/local/freeswitch/recordings:mode=1777
       - /usr/local/freeswitch/run:mode=1777
       - /usr/local/freeswitch/storage:mode=1777
+      - /usr/local/freeswitch/certs:mode=1777  # FreeSWITCH makes a new self-signed DTLS cert here each start (browser calls)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging: *logging
@@ -49,6 +50,8 @@ services:
       FSVA_DISPATCHER_URL: http://dispatcher:8780
     ports:
       - "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp"
+      # SIP over WebSocket, for the browser page web/index.html (make demo)
+      - "${FSVA_BIND_IP:-127.0.0.1}:5066:5066/tcp"
       - "${FSVA_BIND_IP:-127.0.0.1}:16384-16484:16384-16484/udp"
     # The FreeSWITCH console (-c) needs a terminal.
     tty: true
@@ -122,7 +125,7 @@ services:
     environment:
       <<: *worker-env
       FSVA_OLLAMA_URL: ${FSVA_OLLAMA_URL:-http://host.containers.internal:11434}
-      FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.2}
+      FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.1:8b}
       FSVA_WHISPER_MODEL: ${FSVA_WHISPER_MODEL:-base.en}
       FSVA_KOKORO_MODEL: ${FSVA_KOKORO_MODEL:-/models/kokoro-v1.0.onnx}
       FSVA_KOKORO_VOICES: ${FSVA_KOKORO_VOICES:-/models/voices-v1.0.bin}
@@ -155,6 +158,34 @@ services:
     user: "0:0"  # a fresh named volume is owned by root
     volumes:
       - models:/models
+
+  # Optional SIP front for tests: caller -> Kamailio -> FreeSWITCH. A test front, not an SBC (kamailio/kamailio.cfg).
+  # Start with: podman compose --profile kamailio up -d
+  kamailio:
+    <<: *hardening
+    profiles: ["kamailio"]
+    build:
+      context: ./kamailio
+      dockerfile: Containerfile
+    image: fsva-kamailio:0.1.0
+    tmpfs: [/tmp, /run/kamailio]
+    mem_limit: 128m
+    cpus: 1
+    networks:
+      default:
+        ipv4_address: 172.29.77.250  # fixed (high, so no dynamic address collides) so freeswitch.xml can tell it from a local caller
+    ports:
+      - "${FSVA_BIND_IP:-127.0.0.1}:5060:5060/udp"
+    healthcheck:
+      # An OPTIONS ping that Kamailio answers itself (bash /dev/udp; dd sends it as one datagram, printf alone splits it per line)
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/udp/127.0.0.1/5060; printf 'OPTIONS sip:127.0.0.1:5060 SIP/2.0\\r\\nVia: SIP/2.0/UDP 127.0.0.1:9;branch=z9hG4bKhc\\r\\nMax-Forwards: 70\\r\\nFrom: <sip:hc@127.0.0.1>;tag=1\\r\\nTo: <sip:127.0.0.1:5060>\\r\\nCall-ID: hc\\r\\nCSeq: 1 OPTIONS\\r\\nContent-Length: 0\\r\\n\\r\\n' | dd bs=1024 >&3 2>/dev/null; timeout 2 head -c 15 <&3 | grep -q '200 OK'"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+      start_period: 3s
+    depends_on:
+      freeswitch:
+        condition: service_healthy
 
   # Test caller for make verify-live. It runs inside the compose network, so RTP needs no port publishing.
   caller:

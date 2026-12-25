@@ -6,15 +6,45 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = (ROOT / "compose.yaml").read_text()
 XML = (ROOT / "freeswitch" / "conf" / "freeswitch.xml").read_text()
 
 
-def test_published_ports_default_to_loopback_and_are_udp_only() -> None:
+def test_published_ports_default_to_loopback_and_are_only_sip_rtp_and_websocket() -> None:
     ports = re.findall(r'^\s+- "(\$\{FSVA_BIND_IP[^"]*|[^"]*:\d+[^"]*)"$', COMPOSE, re.M)
-    assert len(ports) == 2, ports
-    assert all(p.startswith("${FSVA_BIND_IP:-127.0.0.1}:") and p.endswith("/udp") for p in ports), ports
+    assert ports == [
+        "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp",
+        "${FSVA_BIND_IP:-127.0.0.1}:5066:5066/tcp",
+        "${FSVA_BIND_IP:-127.0.0.1}:16384-16484:16384-16484/udp",
+        "${FSVA_BIND_IP:-127.0.0.1}:5060:5060/udp",  # kamailio profile only
+    ], ports
+    assert 'name="ws-binding" value=":5066"' in XML
+
+
+def test_kamailio_front_is_opt_in_hardened_and_loopback_only() -> None:
+    block = COMPOSE.split("\n  kamailio:\n", 1)[1].split("\n\n", 1)[0]
+    assert 'profiles: ["kamailio"]' in block
+    assert "<<: *hardening" in block  # read_only, cap_drop ALL, no-new-privileges, init, pids limit
+    assert "mem_limit:" in block and "/run/kamailio" in block
+    assert re.findall(r'- "(.*:\d+/udp)"', block) == ["${FSVA_BIND_IP:-127.0.0.1}:5060:5060/udp"]
+    assert "172.29.77.250" in block and "172.29.77.250/32" in XML  # fsva_local treats it as outside
+
+
+def test_kamailio_cfg_parses_in_the_image() -> None:
+    engine = shutil.which("podman") or shutil.which("docker")
+    image = "fsva-kamailio:0.1.0"
+    if not engine or subprocess.run([engine, "image", "exists", image], capture_output=True).returncode:
+        pytest.skip(f"{image} not built (podman build -t {image} -f kamailio/Containerfile kamailio)")
+    p = subprocess.run(  # the working-tree cfg goes in on stdin: no bind mount, so it also works on podman machine
+        [engine, "run", "--rm", "-i", image, "sh", "-c", "cat >/tmp/c.cfg && kamailio -c -f /tmp/c.cfg"],
+        input=(ROOT / "kamailio" / "kamailio.cfg").read_text(),
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 0 and "config file ok" in p.stdout + p.stderr, p.stdout + p.stderr
 
 
 def test_base_image_is_pinned_and_secrets_are_required_not_defaulted() -> None:

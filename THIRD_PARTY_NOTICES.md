@@ -1,6 +1,6 @@
 # Third-party notices
 
-fs-voice-agent is Apache-2.0 (see `LICENSE`). This file lists the third-party code, models and tools the repo includes, builds from or fetches. The repo ships no binaries and no models. One file in it is third-party code: a patch under MPL-1.1.
+fs-voice-agent is Apache-2.0 (see `LICENSE`). This file lists the third-party code, models and tools the repo includes, builds from or fetches. The repo ships no binaries and no models. Two files in it are third-party code: a patch under MPL-1.1 and a minified JsSIP bundle under MIT.
 
 If you publish a container image built from this repo, you take on the licences of what is inside it. That includes source-offer terms for LGPL and GPL parts (sofia-sip, spandsp, and the espeak-ng libraries in the `local` image).
 
@@ -17,6 +17,7 @@ If you publish a container image built from this repo, you take on the licences 
 | Item | Version | Use | Licence | Checked |
 |---|---|---|---|---|
 | `freeswitch/patches/freeswitch-3248.patch` | FreeSWITCH commit c13adcc48c13477680091a1cb235fe694e03dc31 (PR 3248, not merged upstream), by mirceabh | Applied to FreeSWITCH at image build | MPL-1.1. The patched file states "Version: MPL 1.1". Text in `licences/MPL-1.1.txt` | Source (file header; FreeSWITCH `debian/copyright` lists MPL-1.1) |
+| `web/jssip.min.js` | JsSIP 3.15.1 with debug 4.4.3, ms 2.1.3, events 3.3.0, sdp-transform 3.0.0, from npm (jssip tarball sha512 integrity matched the registry). Bundled with `esbuild 0.28.2 --bundle --minify --format=iife` from `window.JsSIP = require("jssip")`. sha256 776b00008c3f5363ead213c4c6f5fa83dcdca1729bfd700f4ef4fd55d9ab06b3 | SIP over WebSocket for the browser page `web/index.html` | All MIT. Texts in `licences/jssip-bundle.txt` | Package (each `package.json` licence field and licence file in the npm tarballs, 2026-12-25) |
 | `tests/fixtures/speech_8k.raw` | n/a | Test input for the VAD | 5.75 s cut from "The Memoirs of Sherlock Holmes" (Arthur Conan Doyle), chapter 1, LibriVox recording, converted to 8 kHz 16-bit mono. LibriVox recordings are public domain; the archive.org item metadata carries the Public Domain Mark 1.0 (`creativecommons.org/publicdomain/mark/1.0/`). Origin: `archive.org/details/memoirs_sherlock_holmes_1007_librivox`, file `memoirs_01_doyle_64kb.mp3` | Source (archive.org item metadata) |
 | `tests/fixtures/silero_ref.json` | n/a | Reference VAD probabilities | Generated with Silero VAD 5.1.2 (MIT) from the fixture above | Source |
 
@@ -27,6 +28,7 @@ If you publish a container image built from this repo, you take on the licences 
 | python (Docker official image) | 3.12.16-slim-bookworm, digest pinned | App image base | Python: PSF. Debian 12.15 packages inside, each under its own licence (see note below). No apt install in `Containerfile`, so the final image holds only the base packages | Source (`/usr/share/doc/*/copyright` in the pinned image) |
 | uv (image) | 0.13.5, digest pinned | Build stage only, not in final image | MIT or Apache-2.0 (MIT file read) | Source |
 | debian | trixie-slim (13.8), digest pinned | FreeSWITCH image base and runtime | Each package under its own licence (see note below) | Source (`/usr/share/doc/*/copyright`) |
+| Kamailio | 6.0.1-1+deb13u2 (Debian trixie package `kamailio`, installed by `kamailio/Containerfile`) | SIP front for the optional `kamailio` compose profile, in its own container | GPL-2.0-or-later (Debian copyright file: `License: GPL-2.0+` for `Files: *`, with some BSD, ISC, MIT and OpenSSL files) | Source (`/usr/share/doc/kamailio/copyright` read inside the built image, `dpkg -s kamailio` for the version) |
 | FreeSWITCH | v1.11.4 (795228ad) | Built from source | MPL-1.1 | Source |
 | mod_earshot | d1f274832abc77b699171c2b237c9fdb786e8682 | Built from source | MIT | Source (`LICENSE` and `NOTICE` at that commit) |
 | libwebsockets | v4.5.8 (fbb0baf6) | Built from source | MIT, with some BSD, zlib and CC0 files | Source |
@@ -87,6 +89,7 @@ Not shipped. Used to test and lint.
 
 - **MPL-1.1 (patch, FreeSWITCH):** file-level copyleft. The patch stays under MPL-1.1 with its header. If you ship a patched FreeSWITCH, you must make the patched source available. `licences/MPL-1.1.txt` is the full text.
 - **LGPL-2.1 (sofia-sip, spandsp):** linked into FreeSWITCH in the image. Distributing the image means providing the corresponding source and allowing relinking. Parts of spandsp are GPL-2.
+- **GPL-2.0-or-later (Kamailio):** runs in its own container and talks to FreeSWITCH over SIP only. Nothing here links it. Distributing the `fsva-kamailio` image means offering its source, which Debian provides.
 - **GPL-3.0 (phonemizer, espeak-ng):** `kokoro_onnx/tokenizer.py` imports `phonemizer`, `espeakng_loader` and uses espeak-ng at start, so they are reachable whenever the Kokoro provider runs. They are installed by `uv sync --extra local`, so the `fsva-app-local` image contains them. The default `fsva-app` image does not. This repo ships none of that code. Distributing a `local` image carries GPL-3.0 terms for those parts.
 - **MPL-2.0 (certifi, tqdm):** file-level copyleft, used unmodified.
 - **Debian base packages:** each carries its own licence in `/usr/share/doc/<package>/copyright`. The final `fsva-app` images (bookworm) also contain GPL and LGPL parts such as bash, coreutils, libreadline8 (GPL-3), libgdbm6 (GPL), libgnutls30 (LGPL) and libgmp10. Publishing an image means offering their source, which Debian provides.

@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Calls the agent from the browser: SIP over WebSocket to FreeSWITCH (ws://127.0.0.1:5066), audio over WebRTC.
+     Served by make demo on http://localhost:8088. jssip.min.js is JsSIP 3.15.1 (MIT), see THIRD_PARTY_NOTICES.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Call the agent</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .5rem 1.25rem; margin-right: .5rem; }
+  meter { width: 100%; height: 1.25rem; }
+  #status { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Call the agent</h1>
+<p>Dials extension 5000. Allow the microphone when the browser asks.</p>
+<p><button id="call">Call</button><button id="hangup" disabled>Hang up</button></p>
+<p>Status: <span id="status" role="status">idle</span></p>
+<label>Your microphone <meter id="mic" max="1"></meter></label>
+<label>Agent audio <meter id="agent" max="1"></meter></label>
+<audio id="remote" autoplay></audio>
+<script src="jssip.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (s) => { $("status").textContent = s; };
+let session = null;
+
+// Peak level of a stream, 0 to 1, drawn into a meter on every animation frame.
+function meter(stream, el) {
+  const ctx = new AudioContext();
+  const an = ctx.createAnalyser();
+  ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  (function tick() {
+    an.getFloatTimeDomainData(buf);
+    el.value = Math.min(1, Math.max(...buf.map(Math.abs)) * 2);
+    if (session) requestAnimationFrame(tick); else { el.value = 0; ctx.close(); }
+  })();
+}
+
+const ua = new JsSIP.UA({
+  sockets: [new JsSIP.WebSocketInterface("ws://127.0.0.1:5066")],
+  uri: "sip:browser@127.0.0.1",
+  register: false,  // FreeSWITCH has no accounts; it takes direct calls to 5000
+  session_timers: false,  // JsSIP asks for 90 s; FreeSWITCH rejects that with 422 (minimum 120)
+});
+ua.on("connected", () => say("ready"));
+ua.on("disconnected", () => say("cannot reach FreeSWITCH on ws://127.0.0.1:5066. Is the stack up?"));
+ua.start();
+
+$("call").onclick = () => {
+  say("calling");
+  session = ua.call("sip:5000@127.0.0.1", {
+    mediaConstraints: { audio: true, video: false },
+    pcConfig: { iceServers: [] },  // local only: no STUN or TURN
+  });
+  window.fsvaSession = session;  // for tests: session.connection is the RTCPeerConnection
+  $("call").disabled = true;
+  $("hangup").disabled = false;
+  session.connection.addEventListener("track", (e) => {
+    $("remote").srcObject = e.streams[0];
+    meter(e.streams[0], $("agent"));
+  });
+  session.on("confirmed", () => {
+    say("connected");
+    meter(new MediaStream([session.connection.getSenders()[0].track]), $("mic"));
+  });
+  const done = (e) => {
+    say("ended" + (e && e.cause ? ": " + e.cause : ""));
+    session = null;
+    $("call").disabled = false;
+    $("hangup").disabled = true;
+  };
+  session.on("ended", done);
+  session.on("failed", done);
+};
+$("hangup").onclick = () => session && session.terminate();
+</script>
+</body>
+</html>

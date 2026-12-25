@@ -83,6 +83,8 @@
                container own address (podman machine on macOS): treat both as outside. Last match wins. -->
           <node type="deny" cidr="172.29.77.1/32"/>
           <node type="deny" cidr="$${local_ip_v4}/32"/>
+          <!-- The kamailio test front (compose.yaml pins this address) carries callers from the host: outside too. -->
+          <node type="deny" cidr="172.29.77.250/32"/>
         </list>
         <list name="fsva_in" default="deny">
           <node type="allow" cidr="127.0.0.0/8"/>
@@ -104,6 +106,10 @@
           <settings>
             <param name="sip-ip" value="$${local_ip_v4}"/>
             <param name="sip-port" value="5080"/>
+            <!-- SIP over plain WebSocket for the browser page in web/. compose publishes it on FSVA_BIND_IP only. -->
+            <param name="ws-binding" value=":5066"/>
+            <!-- WebRTC: accept the browser's private-address ICE candidates (default wan.auto drops them). -->
+            <param name="apply-candidate-acl" value="rfc1918.auto"/>
             <param name="rtp-ip" value="$${local_ip_v4}"/>
             <param name="ext-sip-ip" value="$${fsva_ext_ip}"/>
             <param name="ext-rtp-ip" value="$${fsva_ext_ip}"/>

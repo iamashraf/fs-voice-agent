@@ -100,6 +100,10 @@ class Call:
         self.call_id = uuid.uuid4().hex
         self.tag = uuid.uuid4().hex[:8]
         self.to_tag = ""
+        self.req_uri = (
+            f"sip:{ext}@{self.remote[0]}:{self.remote[1]}"  # becomes the peer Contact after the 200
+        )
+        self.route: list[str] = []  # Record-Route of the 200, in the order a proxy in the path expects
         self.media: tuple[str, int] | None = None
         self.answered = asyncio.Event()
         self.ended = asyncio.Event()  # remote BYE or we hung up
@@ -134,6 +138,7 @@ class Call:
             f"Call-ID: {self.call_id}",
             f"CSeq: {cseq} {method}",
             f"Contact: <sip:caller@{self.ip}:{self.sip.getsockname()[1]}>",
+            *([f"Route: {r}" for r in self.route] if method != "INVITE" else []),
         ]
 
     async def invite(self) -> None:
@@ -168,14 +173,17 @@ class Call:
             if code == 200 and "INVITE" in text.split("CSeq:", 1)[-1].split("\r\n", 1)[0]:
                 m = re.search(r"^To:.*;tag=([^;>\r\s]+)", text, re.M | re.I)
                 self.to_tag = m.group(1) if m else ""
+                ct = re.search(r"^(?:Contact|m):.*?<([^>]+)>", text, re.M | re.I)
+                self.req_uri = ct.group(1) if ct else self.req_uri
+                self.route = re.findall(
+                    r"^Record-Route:\s*(.+?)\s*$", text, re.M | re.I
+                )  # sent through Kamailio
                 c = re.search(r"^c=IN IP4 (\S+)", text, re.M)
                 p = re.search(r"^m=audio (\d+)", text, re.M)
                 if c and p:
                     self.media = (c.group(1), int(p.group(1)))
                 self.answered.set()
-                return self._msg(
-                    f"ACK sip:{self.ext}@{self.remote[0]}:{self.remote[1]} SIP/2.0", self._common(1, "ACK")
-                )
+                return self._msg(f"ACK {self.req_uri} SIP/2.0", self._common(1, "ACK"))
             if code >= 300:
                 self.fail = f"INVITE refused: {first}"
                 self.answered.set()
@@ -224,9 +232,7 @@ class Call:
     async def bye(self) -> None:
         if self.answered.is_set() and not self.remote_bye and not self.fail:
             loop = asyncio.get_running_loop()
-            pkt = self._msg(
-                f"BYE sip:{self.ext}@{self.remote[0]}:{self.remote[1]} SIP/2.0", self._common(2, "BYE")
-            )
+            pkt = self._msg(f"BYE {self.req_uri} SIP/2.0", self._common(2, "BYE"))
             await loop.sock_sendto(self.sip, pkt, self.remote)
             await asyncio.sleep(0.3)
         self.ended.set()
