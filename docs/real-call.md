@@ -111,12 +111,13 @@ FreeSWITCH log (`podman compose logs -f freeswitch`): `New Channel sofia/fsva/..
 
 The `real` profile runs Whisper and Kokoro in the worker container and Ollama on the host (`ollama pull llama3.1:8b`, port 11434). The container reaches Ollama at `host.containers.internal`. The default model needs about 7 GB of RAM: on a 16 GB class machine, stop other loaded models first (`ollama ps`, `ollama stop <name>`).
 
-Put the two Kokoro files in the `models` volume before the first start, or the worker exits with `no TTS` and restarts:
+Download the two Kokoro files (`scripts/fetch_models.sh kokoro`, checks sha256) and put them in the `models` volume before the first start, or the worker exits with `no TTS` and restarts. [docs/setup.md](setup.md) lists every tool and model, and `make check-real` checks them:
 
 ```sh
+scripts/fetch_models.sh kokoro
 COMPOSE_PROFILES=real podman compose create models-init
-podman cp kokoro-v1.0.onnx fsva-models-init-1:/models/
-podman cp voices-v1.0.bin fsva-models-init-1:/models/
+podman cp models/kokoro-v1.0.onnx fsva-models-init-1:/models/
+podman cp models/voices-v1.0.bin fsva-models-init-1:/models/
 COMPOSE_PROFILES=real podman compose up -d --build   # or set COMPOSE_PROFILES=real in .env
 ```
 

@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify verify-live up down env demo demo-down
+.PHONY: verify verify-live check-real up down env demo demo-down
 UV ?= uv
 
 verify:
@@ -14,6 +14,9 @@ verify:
 
 verify-live:
 	$(UV) run python tools/verify_live.py
+
+check-real:
+	scripts/check_real.sh
 
 env:
 	scripts/init_env.sh

@@ -69,7 +69,7 @@ The repo ships none. The first three are fetched or supplied by you at run time.
 | Silero VAD | v5.1.2, sha256 pinned in `scripts/fetch_models.sh` | Voice activity detection | MIT | Source (LICENSE at tag) |
 | Whisper base.en via Systran/faster-whisper-base.en | HF revision 3d3d5dee | Speech to text | Original OpenAI Whisper code and weights: MIT (`LICENSE` in github.com/openai/whisper, "MIT License"). The Systran conversion card says MIT. The openai/whisper-base.en card says Apache-2.0, which conflicts with the Whisper repo. Treat as MIT | Source (repo LICENSE, both cards via the HF API) |
 | Kokoro-82M | HF revision f3ff3571 | Text to speech weights | Apache-2.0 (card). `kokoro-v1.0.onnx` (f32) comes from taylorchu/kokoro-onnx v0.2.0 (MIT repo). `voices-v1.0.bin` holds the style vectors. Both are on the `model-files-v1.0` release of thewh1teagle/kokoro-onnx, whose README says "kokoro model: Apache 2.0". The release page has no licence file of its own | Source (card, release notes, README). No separate licence file for the conversions |
-| Ollama with llama3.2 | Ollama registry, you pull it | Optional LLM on the host | Llama 3.2 Community Licence (read from the registry licence layer). Ollama itself: MIT | Source |
+| Ollama with llama3.1:8b (default) or llama3.2 | Ollama registry, you pull it | Optional LLM on the host | Llama 3.1 Community Licence for llama3.1:8b (read with `ollama show llama3.1:8b --license`). Llama 3.2 Community Licence for llama3.2. Ollama itself: MIT | Source |
 
 ## Dev and CI tools
 
