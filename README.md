@@ -1,81 +1,114 @@
-# fs-voice-agent: a self-hosted voice agent for FreeSWITCH
+# fs-voice-agent
 
-Python asyncio. Own turn-taking and barge-in. Local speech models by default.
+Dial an agent on your own FreeSWITCH. It runs on local models, handles interruptions and hands the caller to a person.
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Place a real call](docs/real-call.md) · [Known limits](#known-limits) · [Security](#security)
+![Recorded 8-turn call: the caller asks about opening hours, the agent answers, and a latency table fills in per turn](docs/demo.gif)
 
-A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earshot](https://github.com/wiringai/mod_earshot) streams the audio over one WebSocket to a Python worker. The worker listens, thinks, speaks, can be interrupted, and can hand the caller to a person.
+| 136 tests | 20 of 20 live checks | 8-turn real call | 2.04 s median | about 3 s fallback |
+|---|---|---|---|---|
+| `make verify` | `make verify-live`, fake providers | llama3.1:8b, Whisper base.en, Kokoro | speech end to first audio, warm turns | to a person when the worker dies |
 
-This repo writes the session, turn-taking, interruption and call placement itself. It runs with no API keys.
+Real-call numbers come from one Apple M5 Pro Mac, CPU only. Details: [Measured](#measured).
 
-## What it does
+## See it work
 
-- **Barge-in that remembers only what was heard.** When the caller talks over the agent, playout stops. The history keeps the heard part of the reply and marks it `[interrupted]`.
-- **Turn-taking.** Silero VAD plus silence and text rules decide when the caller has finished. A pause mid-sentence stays one turn.
-- **Failover.** A dispatcher places each call on a worker. If no worker answers, or one dies mid-call, FreeSWITCH moves the caller to a fallback extension.
-- **Handoff.** The agent can transfer to a person. It says the line, waits until it has played, then transfers.
-- **Swappable parts.** Providers (STT, LLM, TTS), the reply engine (plain loop or LangGraph) and the audio transport sit behind small interfaces.
+One of 8 turns of a recorded call. The caller text is what Whisper heard. The agent text is a Whisper caption of the recorded audio. The number is milliseconds from the end of caller speech to the first agent audio heard.
+
+```text
+caller  Hi, are you open on Sunday?
+agent   [2358 ms] No, we're closed on Sundays. We're open from 9 a.m. to 6 p.m. on Mondays through Saturdays.
+caller  What about Saturday? What time do you close?
+agent   [2040 ms] We close at 6 p.m. on Saturdays.
+caller  Where is your store located?
+agent   [2500 ms] Our store is located at 12 example street in Springfield.
+caller  What is your return policy?
+agent   [2000 ms] You can return items within 30 days with a receipt.
+```
 
 ## Quick start
 
-Needs [uv](https://docs.astral.sh/uv/) and podman or docker with compose. No keys, no models, no Mac.
+Needs [uv](https://docs.astral.sh/uv/) and podman or docker with compose. No API keys, no models.
 
 ```sh
 git clone https://github.com/iamashraf/fs-voice-agent && cd fs-voice-agent
-make verify        # lint, types, unit, contract and socket tests. No containers.
-make verify-live   # builds the stack, places real SIP calls, prints PASS/FAIL, tears down
-make up            # keep the stack running, then dial it: docs/real-call.md
-make demo          # same, plus a browser softphone on http://localhost:8088
-# optional SIP front (Kamailio) on 127.0.0.1:5060: docs/real-call.md#through-kamailio-optional
+make verify        # lint, types, 136 tests, no containers
+make verify-live   # builds the stack, places real SIP calls, prints PASS or FAIL, tears down
 ```
 
-`make verify-live` dials extension 5000 and checks that the agent answered, a barge-in cut the answer, and the caller reached the fallback when the worker was stopped or killed. The first run builds FreeSWITCH, which takes a few minutes.
+The first `make verify-live` builds FreeSWITCH and takes a few minutes. End of its output:
 
-## Architecture
+```text
+PASS  fallback, worker stopped: call answered
+PASS  fallback, worker stopped: call ended by FreeSWITCH
+PASS  fallback, worker stopped: fallback tone heard
+PASS  fallback, worker killed mid-call: call answered
+PASS  fallback, worker killed mid-call: call ended by FreeSWITCH
+PASS  fallback, worker killed mid-call: fallback tone heard
+======================================================================
+20/20 passed
+```
+
+Fake providers (scripted text, a tone for speech) run by default. For local models set `COMPOSE_PROFILES=real`: see [docs/real-call.md](docs/real-call.md).
+
+## What you can do
+
+| Scenario | Command | What was observed |
+|---|---|---|
+| Call from a phone or softphone | `make up`, then dial `sip:5000@127.0.0.1:5080` | 8-turn call with real models, every fact answered right. [Setup](docs/real-call.md). baresip 1.1.0 was run, GUI softphones were not |
+| Call from a browser | `make demo`, open http://localhost:8088 | Chrome received 842 RTP packets from the agent in 16 s |
+| Interrupt the agent | speak over the agent on any call; `make verify-live` checks it | Playout stops in about 0.3 s. The history keeps the heard part marked `[interrupted]` |
+| Lose the worker | `make verify-live` | Stopped or killed worker: the caller hears a fallback tone and FreeSWITCH ends the call. About 3 s after a kill |
+| Hand off to a person | ask for a person on a call | `transfer_to_person` ran in the real call |
+| Test with no keys | `make verify` | 136 tests pass. No containers, no network |
+| Put Kamailio in front | `COMPOSE_PROFILES=fake,kamailio podman compose up -d --build` | `make verify-live` runs one call through it |
+
+## How it works
 
 ![Component diagram: caller, FreeSWITCH with mod_earshot, the worker, and the dispatcher](docs/architecture.png)
 
-1. FreeSWITCH answers and the dialplan runs `fsva_place.lua`. It asks the dispatcher for a worker (`POST /v1/calls`) and gets a URL and a one-call token.
+1. FreeSWITCH answers. The dialplan asks the dispatcher for a worker (`POST /v1/calls`) and gets a URL and a one-call token.
 2. `mod_earshot` opens one WebSocket to that worker and streams 8 kHz mu-law audio both ways.
-3. The worker's session actor owns the call. It feeds frames to turn-taking, sends committed turns to the reply engine, and plays the sentences back.
+3. The worker's session actor owns the call. It feeds frames to turn-taking, sends each finished turn to the reply engine and plays the sentences back.
 4. Audio never passes through the dispatcher. If the worker or dispatcher fails, FreeSWITCH transfers the caller to the fallback.
 
-Source for the diagram: [docs/architecture.archify.json](docs/architecture.archify.json).
+## Built here vs reused
 
-## Providers
+| Written in this repo | Used as is |
+|---|---|
+| Session actor that owns each call | FreeSWITCH 1.11.4 |
+| Turn-taking and end-of-turn rules | mod_earshot v0.4.5 (audio over WebSocket) |
+| Interruption and heard-text history | Silero VAD |
+| Dispatcher and call placement | faster-whisper |
+| Tool guards (`when=`, `spoken=`) | Ollama |
+| | Kokoro |
 
-| | Default (no keys) | Opt-in |
-|---|---|---|
-| STT | scripted text | `faster-whisper` |
-| LLM | scripted tokens | Ollama on the host |
-| TTS | tone of known length | Kokoro (macOS `say` as a fallback) |
+Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Set `COMPOSE_PROFILES=real` in `.env` for the local models. Setup and model files: [docs/real-call.md](docs/real-call.md).
-
-## Measured results
+## Measured
 
 | Check | Result |
 |---|---|
-| `make verify` | 110 tests pass, `ruff` and `mypy --strict` clean |
-| `make verify-live` | 16 of 16 checks pass on fake providers |
-| `pytest -m live` | 6 of 6 pass with local models (Whisper base.en, Ollama llama3.2, Kokoro or macOS `say`) |
-| Real SIP call, compose `real` profile | 5 calls with recorded speech (Whisper base.en, llama3.1:8b, Kokoro): two 8-turn Q&A calls with every fact right, a transfer, a barge-in, a hangup on goodbye |
-| Latency, speech end to first mark echo | median 2.04 s over 7 warm turns in each of two calls (max 2.50 s), 1.68 to 2.36 s on the first turn with the model loaded. Apple M5 Pro Mac, CPU only |
-| Fallback after worker killed mid-call | about 3 s |
-| Fallback with no dispatcher | under 1 s |
+| `make verify` | 136 tests pass, `ruff` and `mypy --strict` clean |
+| `make verify-live` | 20 of 20 checks pass on fake providers |
+| Real SIP calls | Two 8-turn calls with every fact right, a transfer call and a barge-in call. A hangup on goodbye |
+| Speech end to first audio | Median 2.04 s over 7 warm turns in each of two calls (max 2.50 s). First turn 1.68 to 2.36 s |
+| Fallback, worker killed mid-call | About 3 s |
 
-The latency figures are one machine and two calls. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
+Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whisper base.en, llama3.1:8b, Kokoro v1.0, model already loaded. Two calls on one machine. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
 
 ## Known limits
 
 - The clone-and-run checks use fake providers. They prove the audio path, barge-in and failover, not speech quality.
-- Calls with the real local models were run on macOS with podman only, in containers and on the host. Linux, plain Docker and a GUI softphone are untested.
-- SIP is unauthenticated on localhost. Do not expose it as is: see [docs/real-call.md](docs/real-call.md).
-- The default model (llama3.1:8b) needs about 7 GB of RAM. On a 16 GB class machine, stop other loaded Ollama models first.
-- 8B models over-call tools, so `end_call` and `transfer_to_person` carry a `when=` regex on the caller words and `account_status` carries `spoken=`. The keyword guard is English only.
+- Calls with real local models ran on macOS with podman only. Linux, plain Docker and a GUI softphone are untested.
+- CI is not yet run on GitHub. All results come from local runs.
+- SIP is unauthenticated on localhost. Do not expose it as is: see [docs/real-call.md](docs/real-call.md#beyond-localhost).
+- The browser softphone (`ws://127.0.0.1:5066`) has no Origin check. While the stack runs, any web page in your browser may start calls.
+- Kamailio is a test front, not an SBC. It does no authentication and supports host callers only.
+- The default model (llama3.1:8b) needs about 7 GB of RAM. It may evict other loaded Ollama models: stop them first.
+- 8B models over-call tools. `end_call` and `transfer_to_person` carry a `when=` regex on the caller words, and `account_status` carries `spoken=`. These guards are English only.
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
 - A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute cap staying cancelled after a transfer is not tested.
@@ -91,31 +124,13 @@ None of this is built.
 ## Security
 
 - Each call gets a fresh 32-byte token. The worker accepts a socket only when the token and `X-Channel-UUID` match a reservation.
-- Every container on a podman machine can reach a worker bound to `127.0.0.1` through `host.containers.internal`. The per-call token is the gate.
 - The dispatcher API needs the `X-Fsva-Key` header. Keep it on a private network and use `wss://` across hosts.
-- Logs hold no transcripts, audio or numbers unless `FSVA_LOG_TRANSCRIPTS=1`, which logs a warning at start.
-- The browser softphone (`ws://127.0.0.1:5066`) has no Origin check: see [docs/real-call.md](docs/real-call.md#talk-to-the-agent-in-your-browser). Keep the FreeSWITCH log level at `info`: `mod_curl` logs request headers at DEBUG.
-- Secrets come from the environment. `scripts/init_env.sh` writes an untracked `.env`. Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+- Logs hold no transcripts, audio or numbers unless `FSVA_LOG_TRANSCRIPTS=1`.
+- Secrets come from the environment. `scripts/init_env.sh` writes an untracked `.env`.
+- More notes and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
-## Layout
-
-| Path | Role |
-|---|---|
-| `src/fsva/transport` | CallAudio interface, fake transport, mod_earshot transport and simulator |
-| `src/fsva/session` | per-call actor and heard-text trimming |
-| `src/fsva/turn` | Silero VAD and end-of-turn rules |
-| `src/fsva/providers`, `replies` | STT, LLM, TTS interfaces; plain and LangGraph reply engines |
-| `src/fsva/dispatcher`, `worker` | placement, control channel, call intake, draining |
-| `freeswitch/` | Containerfile, dialplan, Lua placement and error hook |
-| `compose.yaml` | freeswitch, dispatcher and worker |
-
-## Development
-
-```sh
-make verify                          # everything except containers
-uv run python -m pytest -m live      # local models and a FreeSWITCH container: freeswitch/README.md
-```
+More docs: [layout and development](docs/layout.md), [real calls](docs/real-call.md).
 
 ## License
 
-[Apache-2.0](LICENSE). Third-party software and models are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[Apache-2.0](LICENSE).
