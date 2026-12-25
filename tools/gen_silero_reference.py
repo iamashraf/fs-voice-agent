@@ -3,7 +3,7 @@
 Version 5.1.2 bundles the same model scripts/fetch_models.sh pins (sha256 in that script). Other
 versions ship different weights and give different probabilities.
 Run: uv run --no-project --with silero-vad==5.1.2 --with torch python tools/gen_silero_reference.py
-Input is tests/fixtures/speech_8k.raw (16-bit mono 8 kHz, made with macOS say + ffmpeg).
+Input is tests/fixtures/speech_8k.raw (16-bit mono 8 kHz, 5.75 s cut from a public-domain LibriVox recording, see THIRD_PARTY_NOTICES.md).
 Output: window probabilities from the reference OnnxWrapper, compared in tests/unit/test_vad.py.
 """
 

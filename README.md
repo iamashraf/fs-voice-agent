@@ -59,20 +59,22 @@ Set `COMPOSE_PROFILES=real` in `.env` for the local models. Setup and model file
 
 | Check | Result |
 |---|---|
-| `make verify` | 104 tests pass, `ruff` and `mypy --strict` clean |
+| `make verify` | 110 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 16 of 16 checks pass on fake providers |
-| `pytest -m live` | 6 of 6 pass with local models (Whisper base.en, Ollama llama3.2, macOS `say`) |
-| Latency, speech end to first mark echo | median 1.5 s over 3 warm turns, 3.0 s cold, local models on CPU |
+| `pytest -m live` | 6 of 6 pass with local models (Whisper base.en, Ollama llama3.2, Kokoro or macOS `say`) |
+| Real SIP call, compose `real` profile | 3 calls with recorded speech: answers and barge-in work (Whisper base.en, llama3.2, Kokoro) |
+| Latency, speech end to first mark echo | median 1.48 s over 5 warm turns (1.34 to 2.14 s), 4.22 s on the first turn after start. Apple M5 Pro Mac, CPU only |
 | Fallback after worker killed mid-call | about 3 s |
 | Fallback with no dispatcher | under 1 s |
 
-The latency figure is one machine and three turns. Treat it as a first measurement.
+The latency figures are one machine and six turns. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
 
 ## Known limits
 
 - The clone-and-run checks use fake providers. They prove the audio path, barge-in and failover, not speech quality.
-- A call with the real local models was run on macOS with podman only. Linux, plain Docker and a GUI softphone are untested.
+- Calls with the real local models were run on macOS with podman only, in containers and on the host. Linux, plain Docker and a GUI softphone are untested.
 - SIP is unauthenticated on localhost. Do not expose it as is: see [docs/real-call.md](docs/real-call.md).
+- The small default model (llama3.2, 3B) sometimes calls `end_call`, `transfer_to_person` or `account_status` when it should just answer. A larger model or a stricter prompt avoids this.
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
 - A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute cap staying cancelled after a transfer is not tested.

@@ -50,7 +50,7 @@ async def _ours(pcm: bytes) -> list[float]:
 
 
 async def test_matches_reference_loop_and_separates_speech_from_silence() -> None:
-    pcm = (FIX / "speech_8k.raw").read_bytes()  # 0.5 s silence, speech, 0.5 s silence
+    pcm = (FIX / "speech_8k.raw").read_bytes()  # leading silence, speech, trailing silence
     ours = await _ours(pcm)
     ref = _reference(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0)
     assert len(ours) == len(ref)
@@ -58,6 +58,7 @@ async def test_matches_reference_loop_and_separates_speech_from_silence() -> Non
     assert max(ours[:10]) < 0.5  # leading silence
     assert max(ours) > 0.8  # speech
     assert max(ours[-10:]) < 0.5  # trailing silence
+    assert sum(p > 0.5 for p in ours) > 20 and sum(p < 0.3 for p in ours) > 20  # speech and silence frames
 
 
 async def test_matches_the_probabilities_of_the_official_wrapper_from_the_fixture() -> None:

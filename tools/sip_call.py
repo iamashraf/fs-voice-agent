@@ -5,9 +5,12 @@ checks it. Run it inside the compose network (make verify-live) or from the host
 
     uv run python tools/sip_call.py --target 127.0.0.1:5080 --scenario conversation
 
-Scenarios: conversation (greeting, question, barge-in, second answer), wait-end (stay on the line
-and report how the call ends and what was heard; used for the fallback checks).
-Caller speech is a generated 300 Hz tone, so no recorded audio is needed. Exit 0 only if every check passes.
+Scenarios: conversation (greeting, question, barge-in, second answer), ask (play each --wav after the
+agent goes quiet, no barge-in), wait-end (stay on the line and report how the call ends and what was
+heard; used for the fallback checks).
+Caller speech is a generated 300 Hz tone unless --wav gives 8 kHz mono 16-bit WAVs (conversation uses
+the first as the question and the second as the barge-in). --save writes what the agent sent to a WAV.
+Exit 0 only if every check passes.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import struct
 import sys
 import time
 import uuid
+import wave
 
 import numpy as np
 
@@ -34,6 +38,22 @@ AUDIBLE_RMS = 300.0  # the agent tone is about 2100; line silence is 0
 def tone(ms: int, freq: float = 300.0, amp: float = 6000.0) -> bytes:
     n = RATE * ms // 1000
     return (amp * np.sin(2 * np.pi * freq * np.arange(n) / RATE)).astype("<i2").tobytes()
+
+
+def load_wav(path: str) -> bytes:
+    with wave.open(path, "rb") as w:
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (RATE, 1, 2):
+            raise SystemExit(f"{path}: need an 8 kHz mono 16-bit WAV")
+        return w.readframes(w.getnframes())
+
+
+def save_wav(path: str, pcm: bytes) -> None:
+    """Silence is not in the file: FreeSWITCH sends no packets while the agent is quiet."""
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm)
 
 
 def runs(pkts: list[tuple[float, float]], gap_s: float = 0.3) -> list[tuple[float, float]]:
@@ -234,15 +254,17 @@ def last_audible(call: Call) -> float:
     return max((t for t, v in call.pkts if v >= AUDIBLE_RMS), default=0.0)
 
 
-async def conversation(call: Call, checks: dict[str, tuple[bool, str]]) -> None:
-    ok = await call.wait_for(lambda: audible_ms(call) >= 800, 10)
+async def conversation(
+    call: Call, checks: dict[str, tuple[bool, str]], speech: list[bytes], reply_s: float
+) -> None:
+    ok = await call.wait_for(lambda: audible_ms(call) >= 800, reply_s)
     checks["greeting audible"] = (ok, f"{audible_ms(call)} ms of agent audio after answer")
     if not ok:
         return
     await call.wait_for(lambda: time.monotonic() - last_audible(call) > 0.5, 5)
     t_q = time.monotonic()
-    call.say(tone(1200))
-    got = await call.wait_for(lambda: audible_ms(call, t_q) >= 1000, 12)
+    call.say(speech[0] if speech else tone(1200))
+    got = await call.wait_for(lambda: audible_ms(call, t_q) >= 1000, reply_s)
     checks["reply audible"] = (got, f"{audible_ms(call, t_q)} ms of agent audio after the question")
     if not got:
         return
@@ -250,8 +272,8 @@ async def conversation(call: Call, checks: dict[str, tuple[bool, str]]) -> None:
     start = next(t for t, v in call.pkts if t >= t_q and v >= AUDIBLE_RMS)
     await call.wait_for(lambda: time.monotonic() >= start + 1.0, 3)
     t_b = time.monotonic()
-    call.say(tone(1000))
-    await call.wait_for(lambda: call.ended.is_set(), 6)
+    call.say(speech[1] if len(speech) > 1 else tone(1000))
+    await call.wait_for(lambda: call.ended.is_set(), reply_s if speech else 6)
     spans = [r for r in runs(call.pkts) if r[1] > start]
     cut = next((r for r in spans if r[0] <= t_b <= r[1] + 0.1), None)
     cut_ok = cut is not None and cut[1] - t_b <= 1.2  # silent within 1.2 s of the barge
@@ -265,6 +287,27 @@ async def conversation(call: Call, checks: dict[str, tuple[bool, str]]) -> None:
         bool(after),
         f"{len(after)} later stretch(es) of agent audio >= 800 ms",
     )
+
+
+async def ask(call: Call, checks: dict[str, tuple[bool, str]], speech: list[bytes], reply_s: float) -> None:
+    ok = await call.wait_for(lambda: audible_ms(call) >= 800, reply_s)
+    checks["greeting audible"] = (ok, f"{audible_ms(call)} ms of agent audio after answer")
+    for i, pcm in enumerate(speech, 1):
+        await call.wait_for(lambda: time.monotonic() - last_audible(call) > 1.5, 30)
+        if call.ended.is_set():
+            return
+        t = time.monotonic()
+        done = t + len(pcm) / (2 * RATE)  # when the caller stops talking
+        call.say(pcm)
+        got = await call.wait_for(lambda d=done: last_audible(call) > d, len(pcm) / (2 * RATE) + reply_s)
+        if got:  # let the reply finish before reading how long it was
+            await call.wait_for(lambda: time.monotonic() - last_audible(call) > 1.5, 30)
+        checks[f"reply {i} audible"] = (
+            got,
+            f"{audible_ms(call, done)} ms of agent audio after utterance {i}",
+        )
+        if not got:
+            return
 
 
 async def wait_end(call: Call, checks: dict[str, tuple[bool, str]], timeout_s: float) -> None:
@@ -286,11 +329,16 @@ async def main_async(a: argparse.Namespace) -> int:
         checks["call answered"] = (False, call.fail)
     else:
         checks["call answered"] = (True, f"media {call.media}")
+        speech = [load_wav(p) for p in a.wav]
         if a.scenario == "conversation":
-            await conversation(call, checks)
+            await conversation(call, checks, speech, a.reply_timeout)
+        elif a.scenario == "ask":
+            await ask(call, checks, speech, a.reply_timeout)
         else:
             await wait_end(call, checks, a.timeout)
     await call.bye()
+    if a.save:
+        save_wav(a.save, bytes(call.heard))
     for name, (ok, why) in checks.items():
         print(f"{'PASS' if ok else 'FAIL'}  {name}: {why}", flush=True)
     print("RESULT " + json.dumps({k: v[0] for k, v in checks.items()}), flush=True)
@@ -301,7 +349,12 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--target", default="127.0.0.1:5080", help="host:port of the SIP profile")
     p.add_argument("--ext", default="5000")
-    p.add_argument("--scenario", choices=["conversation", "wait-end"], default="conversation")
+    p.add_argument("--scenario", choices=["conversation", "ask", "wait-end"], default="conversation")
+    p.add_argument("--wav", action="append", default=[], help="caller speech, 8 kHz mono 16-bit; repeatable")
+    p.add_argument("--save", help="write the agent audio heard to this WAV")
+    p.add_argument(
+        "--reply-timeout", type=float, default=12.0, help="seconds to wait for the greeting and each reply"
+    )
     p.add_argument(
         "--timeout", type=float, default=15.0, help="wait-end: seconds to wait for the remote hangup"
     )

@@ -84,16 +84,41 @@ FreeSWITCH log (`podman compose logs -f freeswitch`): `New Channel sofia/fsva/..
 
 ## Real models
 
-Set `COMPOSE_PROFILES=real` in `.env`, then `podman compose up -d --build`. This runs Whisper in the container and needs Ollama on the host (`ollama pull llama3.2`, listening on port 11434) and the two Kokoro files in the `models` volume:
+The `real` profile runs Whisper and Kokoro in the worker container and Ollama on the host (`ollama pull llama3.2`, port 11434). The container reaches Ollama at `host.containers.internal`. Put the two Kokoro files in the `models` volume before the first start, or the worker exits with `no TTS` and restarts:
 
 ```sh
-podman compose create models-init
+COMPOSE_PROFILES=real podman compose create models-init
 podman cp kokoro-v1.0.onnx fsva-models-init-1:/models/
 podman cp voices-v1.0.bin fsva-models-init-1:/models/
+COMPOSE_PROFILES=real podman compose up -d --build   # or set COMPOSE_PROFILES=real in .env
 ```
 
-Without the Kokoro files the worker exits with `no TTS` and restarts. The real profile builds and starts the models-init step; a full call on real models was not run for this guide.
+- models-init adds `silero_vad.onnx` to the same volume. Whisper `base.en` downloads into the `hf-cache` volume when the worker starts.
+- The worker logs `providers stt=whisper:base.en llm=ollama:llama3.2 tts=kokoro vad=silero` when all models loaded.
+- Stop it with `COMPOSE_PROFILES=real podman compose down`.
 
+Call it with recorded speech instead of the tone. The WAVs must be 8 kHz mono 16-bit; `--save` keeps what the agent said:
+
+```sh
+say --data-format=LEI16@8000 -o q.wav "What time do you open on Saturday?"
+uv run python tools/sip_call.py --scenario ask --wav q.wav --save agent.wav --reply-timeout 25
+```
+
+`--scenario conversation --wav question.wav --wav barge.wav` plays the second file over the reply as a barge-in.
+
+### Measured on real models
+
+Compose `real` profile on an Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Models: Whisper base.en, Ollama llama3.2 (3B, Q4_K_M), Kokoro v1.0. Three calls from `tools/sip_call.py` on 2026-12-24.
+
+| Turn | stt final | LLM first token | TTS first audio | audio heard |
+|---|---|---|---|---|
+| first turn after start | 0.72 s | 2.28 s | 4.20 s | 4.22 s |
+| 5 later turns, median | 0.68 s | 0.97 s | 1.47 s | 1.48 s |
+| 5 later turns, range | 0.64 to 0.82 s | 0.89 to 1.11 s | 1.34 to 2.14 s | 1.34 to 2.14 s |
+
+- All times run from the end of caller speech. `speech_end` is set back by the endpointing silence, so the wait for end of turn is inside every column. Every measured turn ran one tool call before the reply text, and the LLM column includes it.
+- Whisper transcribed every caller line exactly. Whisper on the saved agent audio heard sensible answers, such as "Our Acme Store hours on Saturdays are from 9 a.m. to 6 p.m."
+- Barge-in: the caller spoke 1.6 s into a long answer. Playout stopped 0.28 s later, the turn logged `interruption` and `outcome: cancelled`, and the agent answered the new question. The `[interrupted]` history mark is checked by `pytest -m live`, not by these logs.
 ## Beyond localhost
 
 The defaults accept calls from this machine only. Opening the stack up makes extension 5000 callable by anyone who can reach the port.
