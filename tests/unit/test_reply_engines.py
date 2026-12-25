@@ -18,6 +18,7 @@ from fsva.replies.base import (
     ReplyRequest,
     StateUpdate,
     TextDelta,
+    ToolStarted,
 )
 from fsva.replies.plain import PlainReplyEngine
 
@@ -124,3 +125,56 @@ async def test_plain_engine_speaks_fallback_when_every_round_calls_tools() -> No
     events = await _collect(engine, req, clock)
     text = "".join(e.text for e in events if isinstance(e, TextDelta))
     assert text.strip()
+
+
+async def test_plain_engine_drops_tool_call_with_unspoken_argument() -> None:
+    clock = FakeClock()
+    bad: list[LlmEvent] = [ToolCallRequest("t1", "account_status", {"username": "john"})]
+    engine = plain(clock, [bad, "We are open nine to six."])
+    req = ReplyRequest(2, [Message("user", "when do you open?")], {})
+    events = await _collect(engine, req, clock)
+    assert not any(isinstance(e, ToolStarted) for e in events)
+    assert "nine to six" in "".join(e.text for e in events if isinstance(e, TextDelta))
+
+
+async def test_plain_engine_runs_tool_when_argument_was_spoken() -> None:
+    clock = FakeClock()
+    good: list[LlmEvent] = [ToolCallRequest("t1", "account_status", {"username": "JSmith"})]
+    engine = plain(clock, [good, "It is locked."])
+    req = ReplyRequest(2, [Message("user", "my username is jsmith, is it locked?")], {})
+    events = await _collect(engine, req, clock)
+    assert [e.name for e in events if isinstance(e, ToolStarted)] == ["account_status"]
+
+
+async def test_plain_engine_drops_tool_call_when_latest_user_text_does_not_match_when() -> None:
+    clock = FakeClock()
+    bad: list[LlmEvent] = [ToolCallRequest("t1", "end_call", {})]
+    engine = plain(clock, [bad, "We are at 12 Example Street."])
+    req = ReplyRequest(
+        2,
+        [Message("user", "goodbye"), Message("assistant", "Bye"), Message("user", "where is the store?")],
+        {},
+    )
+    events = await _collect(engine, req, clock)  # "goodbye" earlier does not count: only the latest message
+    assert not any(isinstance(e, ToolStarted) for e in events)
+    assert "Example Street" in "".join(e.text for e in events if isinstance(e, TextDelta))
+
+
+async def test_plain_engine_runs_tool_when_latest_user_text_matches_when() -> None:
+    clock = FakeClock()
+    call: list[LlmEvent] = [ToolCallRequest("t1", "end_call", {})]
+    engine = plain(clock, [call, "Goodbye!"])
+    req = ReplyRequest(2, [Message("user", "No thanks, that's all.")], {})
+    events = await _collect(engine, req, clock)
+    assert [e.name for e in events if isinstance(e, ToolStarted)] == ["end_call"]
+
+
+async def test_tool_without_when_is_not_gated_by_latest_text() -> None:
+    clock = FakeClock()
+    call: list[LlmEvent] = [ToolCallRequest("t1", "account_status", {"username": "jsmith"})]
+    engine = plain(clock, [call, "Locked."])
+    req = ReplyRequest(
+        3, [Message("user", "my username is jsmith"), Message("assistant", "ok"), Message("user", "so?")], {}
+    )
+    events = await _collect(engine, req, clock)
+    assert [e.name for e in events if isinstance(e, ToolStarted)] == ["account_status"]

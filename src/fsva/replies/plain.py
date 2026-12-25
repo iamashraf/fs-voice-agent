@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -29,15 +30,22 @@ class PlainReplyEngine:
         schemas = [t.schema() for t in self._tools.values()]
         spoke = False
         acted = False
+        tools_off = False
         for _ in range(self._max):
             text, calls = "", []
-            async for ev in self._llm.reply(messages, [] if acted else schemas):
+            async for ev in self._llm.reply(messages, [] if acted or tools_off else schemas):
                 if isinstance(ev, TokenDelta):
                     text += ev.text
                     spoke = spoke or bool(ev.text.strip())
                     yield TextDelta(ev.text)
                 elif isinstance(ev, ToolCallRequest) and not acted:
                     calls.append(ev)
+            kept = [c for c in calls if self._grounded(c, request)]
+            if len(kept) < len(calls):  # a small model invented an argument: ignore the call
+                calls = kept
+                if not calls and not text.strip():
+                    tools_off = True  # re-ask in words only
+                    continue
             if not calls:
                 return
             messages.append({"role": "assistant", "content": text, "tool_calls": [_wire(c) for c in calls]})
@@ -52,6 +60,18 @@ class PlainReplyEngine:
             if acted and spoke:
                 return  # speak then act: the line is already said
         yield TextDelta(FALLBACK_LINE)  # every round was a tool call: never leave the caller in silence
+
+    def _grounded(self, call: ToolCallRequest, request: ReplyRequest) -> bool:
+        spec = self._tools.get(call.name)
+        last = next((m.content for m in reversed(request.history) if m.role == "user"), "")
+        if spec and spec.when and not re.search(spec.when, last, re.IGNORECASE):
+            return False
+        said = " ".join(m.content.lower() for m in request.history if m.role == "user")
+        for arg in spec.spoken if spec else ():
+            value = str(call.arguments.get(arg) or "").strip().lower()
+            if not value or value not in said:
+                return False
+        return True
 
     async def _run(self, call: ToolCallRequest, request: ReplyRequest) -> tuple[bool, str, CallAction | None]:
         spec: ToolSpec | None = self._tools.get(call.name)

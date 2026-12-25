@@ -87,7 +87,10 @@ class OllamaLlm:
     """Streams /api/chat from an Ollama server (default localhost:11434) with tool calls."""
 
     def __init__(
-        self, model: str = "llama3.2", base_url: str = "http://localhost:11434", timeout_s: float = 30.0
+        self,
+        model: str = "llama3.2",
+        base_url: str = "http://localhost:11434",
+        timeout_s: float = 30.0,
     ):
         self._model = model
         self._url = base_url.rstrip("/") + "/api/chat"

@@ -26,6 +26,10 @@ class ToolSpec:
     parameters: Mapping[str, Any]
     fn: ToolFn | None  # None for built-ins the engine turns into call actions
     timeout_s: float
+    spoken: tuple[
+        str, ...
+    ] = ()  # string args the caller must have said aloud, else the engine drops the call
+    when: str | None = None  # regex the latest caller message must match, else the engine drops the call
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -38,7 +42,7 @@ class ToolSpec:
         }
 
 
-def spec_from_function(fn: ToolFn, timeout_s: float) -> ToolSpec:
+def spec_from_function(fn: ToolFn, timeout_s: float, spoken: tuple[str, ...] = ()) -> ToolSpec:
     """Name, docstring and type hints become what the model sees. First parameter is the ToolContext."""
     hints = get_type_hints(fn)
     params = list(inspect.signature(fn).parameters.values())[1:]
@@ -50,6 +54,7 @@ def spec_from_function(fn: ToolFn, timeout_s: float) -> ToolSpec:
         parameters={"type": "object", "properties": props, "required": required},
         fn=fn,
         timeout_s=timeout_s,
+        spoken=spoken,
     )
 
 
@@ -67,6 +72,7 @@ class Agent:
         transfer_to: Mapping[str, str] | None = None,
         engine: Any = "plain",
         fallback: str = "fsva_to_fallback",
+        when: Mapping[str, str] | None = None,
     ):
         self.name = name
         self.instructions = instructions
@@ -75,11 +81,12 @@ class Agent:
         self.transfer_to = dict(transfer_to or {})
         self.engine = engine
         self.fallback = fallback
+        self.when = dict(when or {})  # built-in tool name -> regex on the latest caller message
         self._tools: dict[str, ToolSpec] = {}
 
-    def tool(self, timeout_s: float = 5.0) -> Callable[[ToolFn], ToolFn]:
+    def tool(self, timeout_s: float = 5.0, spoken: tuple[str, ...] = ()) -> Callable[[ToolFn], ToolFn]:
         def register(fn: ToolFn) -> ToolFn:
-            self._tools[fn.__name__] = spec_from_function(fn, timeout_s)
+            self._tools[fn.__name__] = spec_from_function(fn, timeout_s, spoken)
             return fn
 
         return register
@@ -96,6 +103,7 @@ class Agent:
                 {"type": "object", "properties": {}, "required": []},
                 None,
                 2.0,
+                when=self.when.get(END_TOOL),
             )
         ]
         if self.transfer_to:
@@ -105,7 +113,10 @@ class Agent:
             if len(names) > 1:
                 props["destination"] = {"type": "string", "enum": names}
                 required.append("destination")
-            desc = "Hand the caller to a person. Tell the caller first. Destinations: " + ", ".join(names)
+            desc = (
+                "Only when the caller asks for a person or human. Tell the caller first. Destinations: "
+                + ", ".join(names)
+            )
             out.insert(
                 0,
                 ToolSpec(
@@ -114,6 +125,7 @@ class Agent:
                     {"type": "object", "properties": props, "required": required},
                     None,
                     2.0,
+                    when=self.when.get(TRANSFER_TOOL),
                 ),
             )
         return out
