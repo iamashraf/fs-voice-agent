@@ -12,7 +12,8 @@ LOGGER = "fsva"
 
 
 def log_event(logger: logging.Logger, event: str, **fields: Any) -> None:
-    logger.info(json.dumps({"event": event, **fields}, default=str, separators=(",", ":")))
+    line = json.dumps({"event": event, **fields}, default=str, separators=(",", ":"))
+    logger.info(line, extra={"fsva_event": event, "fsva_fields": fields})  # extra: read by metrics.events
 
 
 class _JsonLine(logging.Formatter):

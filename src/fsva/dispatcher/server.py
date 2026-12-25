@@ -12,15 +12,17 @@ import json
 import logging
 import re
 import secrets
-from typing import Any
+from typing import Any, Literal
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from fsva.clock import Clock, RealClock
 from fsva.dispatcher.registry import Registry, Reservation, WorkerInfo
+from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
 
 KEY_HEADER = "X-Fsva-Key"
+PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
 RESERVE_TIMEOUT_S = 0.3  # two tries must fit inside mod_curl's 1 s timeout
 _UUID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _AGENT = re.compile(r"^[a-z0-9_]{1,32}$")
@@ -39,6 +41,8 @@ class Dispatcher:
             raise ValueError("dispatcher key is required")
         self._key = key
         self.registry = Registry(clock or RealClock(), heartbeat_timeout_s, reservation_ttl_s)
+        self.metrics = DispatcherMetrics()
+        self.registry.on_expired = lambda n: self.metrics.expired.inc(n)
         self._reserve_timeout = reserve_timeout_s
         self._sockets: dict[str, web.WebSocketResponse] = {}
         self._pending: dict[str, asyncio.Future[bool]] = {}
@@ -50,6 +54,7 @@ class Dispatcher:
         app.router.add_post("/v1/calls", self._calls)
         app.router.add_get("/v1/workers", self._workers_ws)
         app.router.add_get("/healthz", self._health)
+        app.router.add_get("/metrics", self._metrics)
         app.on_shutdown.append(self._close_sockets)
         return app
 
@@ -59,6 +64,15 @@ class Dispatcher:
 
     def _authorized(self, request: web.Request) -> bool:
         return hmac.compare_digest(request.headers.get(KEY_HEADER, ""), self._key)
+
+    async def _metrics(self, request: web.Request) -> web.Response:
+        self.registry.expire()  # expiry is lazy; count it now
+        n = dict.fromkeys(("healthy", "unhealthy", "draining"), 0)
+        for w in self.registry.workers.values():
+            n["draining" if w.draining else "healthy" if self.registry.healthy(w) else "unhealthy"] += 1
+        for state, count in n.items():
+            self.metrics.workers.set(count, state=state)
+        return web.Response(body=self.metrics.registry.render().encode(), headers=PROM_HEADERS)
 
     async def _health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "workers": len(self.registry.workers)})
@@ -90,22 +104,31 @@ class Dispatcher:
 
     async def place(self, call_uuid: str, agent: str, exclude: set[str]) -> Reservation | None:
         tried = set(exclude)
-        for _ in range(2):
+        outcome = "no_capacity"  # becomes the last failure if a worker was asked and said no
+        for attempt in range(2):
             cands = self.registry.candidates(agent, tried)
             if not cands:
-                return None
+                break
+            if attempt:
+                self.metrics.retries.inc()
             w = cands[0]
             tried.add(w.worker_id)
             token = secrets.token_urlsafe(32)
-            if await self._ask(w, call_uuid, agent, token):
+            answer = await self._ask(w, call_uuid, agent, token)
+            if answer == "reserved":
+                self.metrics.placements.inc(outcome="ok")
                 log_event(self._log, "placed", call_uuid=call_uuid, worker_id=w.worker_id)
                 return self.registry.reserve(call_uuid, w.worker_id, agent, token)
+            outcome = answer
+        self.metrics.placements.inc(outcome=outcome)
         return None
 
-    async def _ask(self, w: WorkerInfo, call_uuid: str, agent: str, token: str) -> bool:
+    async def _ask(
+        self, w: WorkerInfo, call_uuid: str, agent: str, token: str
+    ) -> Literal["reserved", "refused", "error"]:
         ws = self._sockets.get(w.worker_id)
         if ws is None or ws.closed:
-            return False
+            return "error"
         self._seq += 1
         req_id = f"r{self._seq}"
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -114,10 +137,10 @@ class Dispatcher:
             await ws.send_json(
                 {"type": "reserve", "req_id": req_id, "call_uuid": call_uuid, "agent": agent, "token": token}
             )
-            return await asyncio.wait_for(fut, self._reserve_timeout)
+            return "reserved" if await asyncio.wait_for(fut, self._reserve_timeout) else "refused"
         except (TimeoutError, ConnectionError, RuntimeError):
             log_event(self._log, "worker_silent", worker_id=w.worker_id, call_uuid=call_uuid)
-            return False
+            return "error"
         finally:
             self._pending.pop(req_id, None)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from fsva.clock import Clock
@@ -44,6 +44,7 @@ class Registry:
         self._ttl = reservation_ttl_s
         self.workers: dict[str, WorkerInfo] = {}
         self.reservations: dict[str, Reservation] = {}
+        self.on_expired: Callable[[int], None] | None = None
 
     def register(
         self, worker_id: str, address: str, agents: Iterable[str], capacity: int, calls: set[str]
@@ -90,6 +91,8 @@ class Registry:
         gone = [r for r in self.reservations.values() if r.expires_at <= now]
         for r in gone:
             del self.reservations[r.call_uuid]
+        if gone and self.on_expired is not None:
+            self.on_expired(len(gone))
         return gone
 
     def candidates(self, agent: str, exclude: set[str]) -> list[WorkerInfo]:

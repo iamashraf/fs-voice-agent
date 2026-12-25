@@ -19,12 +19,14 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from fsva.agents import load_agent
 from fsva.agents.definition import Agent
 from fsva.clock import Clock, RealClock
+from fsva.metrics.events import WorkerMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
 from fsva.transport.earshot import EarshotCall
 from fsva.worker.factory import Providers, build_session
 
+PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
 CallEndedHook = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 
 
@@ -83,7 +85,10 @@ class Worker:
         self._providers = providers
         self._clock = clock or RealClock()
         self._settings = settings
-        self._log = logging.getLogger(LOGGER + ".worker")
+        self.metrics = WorkerMetrics()
+        self._log = logging.getLogger(f"{LOGGER}.worker.{id(self):x}")  # sessions log here too
+        self._log.setLevel(logging.INFO)  # so metrics see events even when the root level is higher
+        self._log.addHandler(self.metrics)
         self.calls: dict[str, LiveCall] = {}
         self.reservations: dict[str, _Reservation] = {}
         self.draining = False
@@ -134,7 +139,7 @@ class Worker:
 
     def _start(self, uuid: str, token: str, agent: Agent) -> LiveCall:
         call = EarshotCall(CallInfo(uuid, 8000, {"agent": agent.name}), self._clock)
-        session = build_session(agent, call, call, self._providers, self._clock, self._settings)
+        session = build_session(agent, call, call, self._providers, self._clock, self._settings, self._log)
         live = LiveCall(uuid, token, call, session)
         self.calls[uuid] = live
         live.task = asyncio.create_task(self._run(live))
@@ -177,8 +182,14 @@ class Worker:
         app = web.Application()
         app.router.add_get("/earshot", self._earshot)
         app.router.add_get("/healthz", self._health)
+        app.router.add_get("/metrics", self._metrics)
         app.on_shutdown.append(self._close_sockets)
         return app
+
+    async def _metrics(self, request: web.Request) -> web.Response:
+        self.metrics.active.set(len(self.calls))
+        self.metrics.capacity.set(self.config.capacity)
+        return web.Response(body=self.metrics.registry.render().encode(), headers=PROM_HEADERS)
 
     async def _close_sockets(self, app: web.Application) -> None:
         for ws in list(self._sockets):
