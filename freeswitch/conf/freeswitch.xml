@@ -1,0 +1,194 @@
+<?xml version="1.0"?>
+<document type="freeswitch/xml">
+  <!-- Settings come from the container environment, read once when FreeSWITCH loads this file.
+       Each preprocess line must stay on one line and above its first use. Secrets may only hold
+       letters, digits and - _ . ~ because they land in XML, a command line and an HTTP header.
+       An unset secret becomes an empty string. With no ESL password set, a random one is used,
+       so the event socket stays closed to everyone. No password is stored in this file. -->
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_esl_password=echo ${FSVA_ESL_PASSWORD:-$(cat /proc/sys/kernel/random/uuid)}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_dispatcher_url=echo ${FSVA_DISPATCHER_URL:-http://host.containers.internal:8780}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_dispatcher_key=echo ${FSVA_DISPATCHER_KEY:-}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_worker_url=echo ${FSVA_WORKER_URL:-ws://host.containers.internal:8765/earshot}"/>
+  <!-- Address a SIP phone outside the compose network is told to send media to. Default: this host only. -->
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_ext_ip=echo ${FSVA_EXT_IP:-127.0.0.1}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_worker_token=echo ${FSVA_WORKER_TOKEN:-}"/>
+  <!-- Default WAV for the test caller (ext 9000). An originate variable of the same name wins. -->
+  <X-PRE-PROCESS cmd="set" data="fsva_test_wav=/usr/local/freeswitch/sounds/fsva/question.wav"/>
+
+  <section name="configuration" description="Configuration">
+    <configuration name="switch.conf" description="Core Configuration">
+      <settings>
+        <param name="rtp-start-port" value="16384"/>
+        <param name="rtp-end-port" value="16484"/>
+      </settings>
+    </configuration>
+
+    <configuration name="modules.conf" description="Modules">
+      <modules>
+        <load module="mod_console"/>
+        <load module="mod_event_socket"/>
+        <load module="mod_commands"/>
+        <load module="mod_dptools"/>
+        <load module="mod_dialplan_xml"/>
+        <load module="mod_loopback"/>
+        <load module="mod_sofia"/>
+        <load module="mod_sndfile"/>
+        <load module="mod_native_file"/>
+        <load module="mod_tone_stream"/>
+        <load module="mod_curl"/>
+        <load module="mod_earshot"/>
+        <load module="mod_lua"/>
+      </modules>
+    </configuration>
+
+    <configuration name="console.conf" description="Console Logger">
+      <!-- Never add debug here: mod_curl logs request headers (the dispatcher key) at DEBUG. -->
+      <mappings>
+        <map name="all" value="console,info,notice,warning,err,crit,alert"/>
+      </mappings>
+      <settings>
+        <param name="loglevel" value="info"/>
+      </settings>
+    </configuration>
+
+    <!-- Loopback only inside the container; compose does not publish this port. -->
+    <configuration name="event_socket.conf" description="Socket Client">
+      <settings>
+        <param name="listen-ip" value="127.0.0.1"/>
+        <param name="listen-port" value="8021"/>
+        <param name="password" value="$${fsva_esl_password}"/>
+      </settings>
+    </configuration>
+
+    <configuration name="curl.conf" description="mod_curl">
+      <settings/>
+    </configuration>
+
+    <!-- A bare script name resolves under script_dir (/usr/local/freeswitch/scripts).
+         script-directory only feeds Lua's require path. The hook is bound when mod_lua loads. -->
+    <configuration name="lua.conf" description="LUA Configuration">
+      <settings>
+        <param name="script-directory" value="$${script_dir}/?.lua"/>
+        <hook event="CUSTOM" subclass="earshot::error" script="fsva_on_error.lua"/>
+      </settings>
+    </configuration>
+
+    <configuration name="acl.conf" description="Network Lists">
+      <network-lists>
+        <!-- Callers that count as local: other containers on the compose network. Anyone else is
+             given ext-rtp-ip and ext-sip-ip in SDP. compose.yaml pins this subnet. -->
+        <list name="fsva_local" default="deny">
+          <node type="allow" cidr="172.29.77.0/24"/>
+          <!-- Published ports reach the container from the gateway (Docker, Linux podman) or from the
+               container own address (podman machine on macOS): treat both as outside. Last match wins. -->
+          <node type="deny" cidr="172.29.77.1/32"/>
+          <node type="deny" cidr="$${local_ip_v4}/32"/>
+        </list>
+        <list name="fsva_in" default="deny">
+          <node type="allow" cidr="127.0.0.0/8"/>
+          <node type="allow" cidr="10.0.0.0/8"/>
+          <node type="allow" cidr="172.16.0.0/12"/>
+          <node type="allow" cidr="192.168.0.0/16"/>
+        </list>
+      </network-lists>
+    </configuration>
+
+    <!-- sip-ip must be a real address: 0.0.0.0 is replaced by the guessed IP. So the profile does
+         not listen on 127.0.0.1; the self-call in README.md targets the container IP. -->
+    <configuration name="sofia.conf" description="sofia Endpoint">
+      <global_settings>
+        <param name="log-level" value="0"/>
+      </global_settings>
+      <profiles>
+        <profile name="fsva">
+          <settings>
+            <param name="sip-ip" value="$${local_ip_v4}"/>
+            <param name="sip-port" value="5080"/>
+            <param name="rtp-ip" value="$${local_ip_v4}"/>
+            <param name="ext-sip-ip" value="$${fsva_ext_ip}"/>
+            <param name="ext-rtp-ip" value="$${fsva_ext_ip}"/>
+            <param name="local-network-acl" value="fsva_local"/>
+            <param name="context" value="default"/>
+            <param name="dialplan" value="XML"/>
+            <param name="auth-calls" value="false"/>
+            <param name="apply-inbound-acl" value="fsva_in"/>
+            <param name="inbound-codec-prefs" value="PCMU,PCMA"/>
+            <param name="outbound-codec-prefs" value="PCMU,PCMA"/>
+            <param name="rtp-timer-name" value="soft"/>
+            <param name="dtmf-type" value="rfc2833"/>
+          </settings>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+
+  <section name="dialplan" description="Regex/XML Dialplan">
+    <context name="default">
+
+      <!-- Dispatcher mode. fsva_place.lua asks the dispatcher for a worker and starts the stream.
+           The 960 s timer is the hard cap on a call: 16 minutes. -->
+      <extension name="fsva_agent_dispatched">
+        <condition field="destination_number" expression="^5000$">
+          <action application="answer"/>
+          <action application="set" data="fsva_agent=support"/>
+          <action application="set" data="send_silence_when_idle=-1"/>
+          <action application="sched_hangup" data="+960 ALLOTTED_TIMEOUT"/>
+          <action application="lua" data="fsva_place.lua"/>
+        </condition>
+      </extension>
+
+      <!-- No-dispatcher mode: one fixed worker URL. fsva_direct.lua sets the token from Lua, so it
+           never appears in a dialplan line that FreeSWITCH logs. -->
+      <extension name="fsva_agent_direct">
+        <condition field="destination_number" expression="^5001$">
+          <action application="answer"/>
+          <action application="set" data="fsva_agent=support"/>
+          <action application="set" data="send_silence_when_idle=-1"/>
+          <action application="sched_hangup" data="+960 ALLOTTED_TIMEOUT"/>
+          <action application="lua" data="fsva_direct.lua"/>
+        </condition>
+      </extension>
+
+      <!-- The only place that detaches the agent. Reached by the agent's transfer command
+           (uuid_transfer <uuid> fsva_to_support), by fsva_place.lua and by fsva_on_error.lua.
+           The state is set first so the earshot::error hook ignores the stop. sched_del takes the
+           uuid as its task group, which cancels the 960 s hangup. -->
+      <extension name="fsva_handoff">
+        <condition field="destination_number" expression="^fsva_to_(support|fallback)$">
+          <action application="set" data="fsva_state=handed_off"/>
+          <action application="earshot" data="stop"/>
+          <action application="set" data="ignored=${sched_del(${uuid})}"/>
+          <action application="transfer" data="dest_$1 XML default"/>
+        </condition>
+      </extension>
+
+      <!-- Stands in for a person queue. -->
+      <extension name="fsva_dest_support">
+        <condition field="destination_number" expression="^dest_support$">
+          <action application="playback" data="tone_stream://%(500,0,440)"/>
+          <action application="park"/>
+        </condition>
+      </extension>
+
+      <extension name="fsva_dest_fallback">
+        <condition field="destination_number" expression="^dest_fallback$">
+          <action application="playback" data="tone_stream://%(500,0,480,620)"/>
+          <action application="hangup"/>
+        </condition>
+      </extension>
+
+      <!-- The caller leg for live tests. It originates nothing: README.md has the originate
+           command that dials 5000 and runs this extension on the answered leg. -->
+      <extension name="fsva_test_caller">
+        <condition field="destination_number" expression="^9000$">
+          <action application="answer"/>
+          <action application="sleep" data="4000"/>
+          <action application="playback" data="${fsva_test_wav}"/>
+          <action application="sleep" data="20000"/>
+          <action application="hangup"/>
+        </condition>
+      </extension>
+
+    </context>
+  </section>
+</document>

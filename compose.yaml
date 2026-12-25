@@ -1,0 +1,175 @@
+# One command brings up FreeSWITCH, the dispatcher and a worker. Works with podman compose and docker compose.
+#   scripts/init_env.sh && podman compose up -d --build     (or: make up)
+# The worker uses fake providers (profile "fake", the default in .env). For local models set
+# COMPOSE_PROFILES=real in .env. Only SIP and RTP are published, on FSVA_BIND_IP (127.0.0.1 by default).
+name: fsva
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-hardening: &hardening
+  restart: unless-stopped
+  init: true  # reaps children and forwards signals
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  pids_limit: 256
+  logging: *logging
+
+services:
+  freeswitch:
+    build:
+      context: ./freeswitch
+      dockerfile: Containerfile
+    image: fsva-freeswitch:1.11.4
+    restart: unless-stopped
+    init: true
+    read_only: true
+    # Every path FreeSWITCH writes. mode=1777 because tmpfs uid= is not portable across engines.
+    tmpfs:
+      - /tmp:mode=1777
+      - /usr/local/freeswitch/cache:mode=1777
+      - /usr/local/freeswitch/db:mode=1777
+      - /usr/local/freeswitch/log:mode=1777
+      - /usr/local/freeswitch/recordings:mode=1777
+      - /usr/local/freeswitch/run:mode=1777
+      - /usr/local/freeswitch/storage:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    mem_limit: 1g
+    pids_limit: 1024  # counts threads; FreeSWITCH runs several per call
+    # No cpus limit: CFS throttling delays RTP packets and makes audio jitter.
+    env_file: .env
+    environment:
+      FSVA_DISPATCHER_URL: http://dispatcher:8780
+    ports:
+      - "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp"
+      - "${FSVA_BIND_IP:-127.0.0.1}:16384-16484:16384-16484/udp"
+    # The FreeSWITCH console (-c) needs a terminal.
+    tty: true
+    stdin_open: true
+    healthcheck:
+      test: ["CMD-SHELL", "fs_cli -p \"$$FSVA_ESL_PASSWORD\" -x 'sofia status' | grep -q 'fsva.*RUNNING'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      dispatcher:
+        condition: service_healthy
+
+  dispatcher:
+    <<: *hardening
+    build: &app-build
+      context: .
+      dockerfile: Containerfile
+    image: fsva-app:0.1.0
+    command: ["fsva-dispatcher"]
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      FSVA_DISPATCHER_HOST: 0.0.0.0
+      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
+    healthcheck: &http-health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8780/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  worker:
+    <<: *hardening
+    profiles: ["fake"]
+    build: *app-build
+    image: fsva-app:0.1.0
+    command: ["python", "-m", "fsva.worker", "--providers", "fake"]
+    mem_limit: 1g
+    cpus: 2
+    stop_grace_period: 75s  # SIGTERM drains live calls for up to 60 s (worker.py drain_s)
+    environment: &worker-env
+      FSVA_WORKER_HOST: 0.0.0.0
+      FSVA_PUBLIC_URL: ws://worker:8765/earshot
+      FSVA_DISPATCHER_URL: ws://dispatcher:8780/v1/workers
+      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
+      FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    depends_on:
+      dispatcher:
+        condition: service_healthy
+
+  # Local models: Whisper in the container, Ollama on the host, Kokoro files in the models volume.
+  worker-real:
+    <<: *hardening
+    profiles: ["real"]
+    build:
+      <<: *app-build
+      args:
+        EXTRAS: local
+    image: fsva-app-local:0.1.0
+    command: ["python", "-m", "fsva.worker", "--providers", "local"]
+    mem_limit: 6g  # Whisper and Kokoro in memory; not measured, kept generous
+    stop_grace_period: 75s
+    environment:
+      <<: *worker-env
+      FSVA_OLLAMA_URL: ${FSVA_OLLAMA_URL:-http://host.containers.internal:11434}
+      FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.2}
+      FSVA_WHISPER_MODEL: ${FSVA_WHISPER_MODEL:-base.en}
+      FSVA_KOKORO_MODEL: ${FSVA_KOKORO_MODEL:-/models/kokoro-v1.0.onnx}
+      FSVA_KOKORO_VOICES: ${FSVA_KOKORO_VOICES:-/models/voices-v1.0.bin}
+      FSVA_SILERO_MODEL: ${FSVA_SILERO_MODEL:-/models/silero_vad.onnx}
+    networks:
+      default:
+        aliases: [worker]  # the dispatcher hands out ws://worker:8765
+    extra_hosts: ["host.containers.internal:host-gateway"]
+    volumes:
+      - models:/models:ro
+      - hf-cache:/home/fsva/hf
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 20s
+    depends_on:
+      dispatcher:
+        condition: service_healthy
+      models-init:
+        condition: service_completed_successfully
+
+  # Puts the Silero VAD model in the models volume. Kokoro files go in by hand: docs/real-call.md.
+  models-init:
+    profiles: ["real"]
+    build: *app-build
+    image: fsva-app:0.1.0
+    command: ["python", "tools/fetch_silero.py", "/models"]
+    user: "0:0"  # a fresh named volume is owned by root
+    volumes:
+      - models:/models
+
+  # Test caller for make verify-live. It runs inside the compose network, so RTP needs no port publishing.
+  caller:
+    profiles: ["test"]
+    build: *app-build
+    image: fsva-app:0.1.0
+    command: ["python", "tools/sip_call.py", "--target", "freeswitch:5080"]
+
+volumes:
+  hf-cache:
+  models:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24  # freeswitch.xml lists it as the local network
+          gateway: 172.29.77.1  # published ports arrive from here; freeswitch.xml treats it as outside

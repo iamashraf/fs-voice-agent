@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.ref/
+models/
+*.wav
+logs/
+.env
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.onnx
+*.bin
+.ruff_cache/
+
+# design notes stay local
+docs/decisions/
+.archify/

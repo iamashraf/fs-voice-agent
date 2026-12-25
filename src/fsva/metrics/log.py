@@ -1,0 +1,38 @@
+"""Structured JSON logs. One line per event; latency report reads the "turn" lines."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import time
+from typing import Any
+
+LOGGER = "fsva"
+
+
+def log_event(logger: logging.Logger, event: str, **fields: Any) -> None:
+    logger.info(json.dumps({"event": event, **fields}, default=str, separators=(",", ":")))
+
+
+class _JsonLine(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        msg = record.getMessage()
+        if msg.startswith("{"):
+            return f'{{"ts":{record.created:.3f},"level":"{record.levelname.lower()}",{msg[1:]}'
+        out = {"ts": round(time.time(), 3), "level": record.levelname.lower(), "msg": msg}
+        if record.exc_info:
+            out["exc"] = self.formatException(record.exc_info)
+        return json.dumps(out)
+
+
+def setup_logging(path: str | None = None, level: int = logging.INFO) -> None:
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
+    if path:
+        handlers.append(logging.FileHandler(path))
+    for h in handlers:
+        h.setFormatter(_JsonLine())
+    root = logging.getLogger(LOGGER)
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    root.propagate = False

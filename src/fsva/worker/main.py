@@ -1,0 +1,88 @@
+"""fsva-worker: run one worker process. Config from env; see .env.example.
+
+Without FSVA_DISPATCHER_URL it runs in no-dispatcher mode: the dialplan points straight
+at this worker and FSVA_WORKER_TOKEN is the shared token.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import signal
+
+from aiohttp import web
+
+from fsva.clock import RealClock
+from fsva.metrics.log import setup_logging
+from fsva.session.session import SessionSettings
+from fsva.worker.control import ControlClient
+from fsva.worker.factory import local_providers, scripted_providers
+from fsva.worker.worker import Worker, WorkerConfig
+
+
+def _agents(env: dict[str, str]) -> tuple[str, ...]:
+    return tuple(a.strip() for a in env.get("FSVA_AGENTS", "support").split(",") if a.strip()) or ("support",)
+
+
+async def _serve(env: dict[str, str]) -> None:
+    log = logging.getLogger("fsva.worker")
+    transcripts = env.get("FSVA_LOG_TRANSCRIPTS") == "1"
+    if transcripts:
+        log.warning("FSVA_LOG_TRANSCRIPTS=1: caller words will be written to the logs")
+    dispatcher = env.get("FSVA_DISPATCHER_URL", "")
+    token = env.get("FSVA_WORKER_TOKEN") or None
+    if not dispatcher and not token:
+        raise SystemExit("set FSVA_DISPATCHER_URL (+FSVA_DISPATCHER_KEY) or FSVA_WORKER_TOKEN")
+    config = WorkerConfig(
+        worker_id=env.get("FSVA_WORKER_ID", "w1"),
+        public_url=env.get("FSVA_PUBLIC_URL", "ws://host.containers.internal:8765/earshot"),
+        capacity=int(env.get("FSVA_CAPACITY", "8")),
+        agents=_agents(env),
+        static_token=None if dispatcher else token,
+    )
+    fake = env.get("FSVA_PROVIDERS") == "fake"
+    if fake:
+        log.warning("providers FAKE: scripted STT and LLM, tone TTS. No models are used.")
+    providers = scripted_providers(RealClock()) if fake else local_providers(env)
+    worker = Worker(config, providers, settings=SessionSettings(log_transcripts=transcripts))
+    runner = web.AppRunner(worker.app())
+    await runner.setup()
+    host, port = env.get("FSVA_WORKER_HOST", "127.0.0.1"), int(env.get("FSVA_WORKER_PORT", "8765"))
+    await web.TCPSite(runner, host, port).start()
+    log.warning(
+        "worker %s listening on %s:%s (%s)",
+        config.worker_id,
+        host,
+        port,
+        "dispatcher" if dispatcher else "no-dispatcher mode",
+    )
+    control = None
+    if dispatcher:
+        control = asyncio.create_task(
+            ControlClient(worker, dispatcher, env.get("FSVA_DISPATCHER_KEY", "")).run()
+        )
+    stop = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop.set)
+    await stop.wait()
+    await worker.drain()
+    if control is not None:
+        control.cancel()
+    await runner.cleanup()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="fsva-worker")
+    parser.add_argument("--providers", choices=["fake", "local"], help="default: FSVA_PROVIDERS, else local")
+    args = parser.parse_args(argv)
+    env = dict(os.environ)
+    if args.providers:
+        env["FSVA_PROVIDERS"] = args.providers
+    setup_logging(env.get("FSVA_LOG_FILE"))
+    asyncio.run(_serve(env))
+
+
+if __name__ == "__main__":
+    main()

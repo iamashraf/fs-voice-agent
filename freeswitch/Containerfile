@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# No SignalWire token: spandsp, sofia-sip, FreeSWITCH and libwebsockets are built from
+# pinned commits, then mod_earshot is built against that FreeSWITCH.
+#
+#   podman build -t fsva-freeswitch:1.11.4 -f freeswitch/Containerfile freeswitch
+#
+# DEBIAN is pinned by tag and multi-arch index digest. To refresh it, read the new digest with
+#   podman manifest inspect docker.io/library/debian:trixie-slim   (or: docker buildx imagetools inspect ...)
+# A new digest rebuilds everything below, FreeSWITCH included.
+#
+# hadolint global ignore=DL3008,DL3003,DL4006,SC2016
+# DL3008: the base is pinned by digest, and Debian mirrors drop superseded versions, so apt pins break builds.
+# DL3003: each cd goes into a tmpfs mount that exists only inside its RUN.
+# DL4006: the only pipes feed grep -q from git ls-remote; an empty or failed listing still fails the RUN.
+# SC2016: the fetch helper is written with a literal $1, $2 and $3 on purpose.
+ARG DEBIAN=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+FROM ${DEBIAN} AS fsbase
+# Full commit ids, so git verifies what it fetches.
+ARG FS_VERSION=v1.11.4
+ARG FS_COMMIT=795228ad43ecc8ebd679d15fc189e66de94c252a
+ARG LWS_VERSION=v4.5.8
+ARG LWS_COMMIT=fbb0baf6af9c4324f0f1591734c78b0089b599d4
+ARG SOFIA_COMMIT=6dce59d35535e6dd3945c7b0f76dbf1ba884202d
+ARG SPANDSP_COMMIT=8f1e1646bdec99eac5fd2cd92c35563f736b9b89
+
+# liblua5.3-dev: FreeSWITCH configure tries luajit, then lua5.3 (configure.ac:599). Install only
+# the 5.3 package so pkg-config finds lua5.3 and mod_lua builds against it.
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+      autoconf automake build-essential ca-certificates cmake git libtool libtool-bin pkg-config uuid-dev \
+      libcurl4-openssl-dev libedit-dev libjpeg-dev liblua5.3-dev libminiupnpc-dev libnatpmp-dev libpcre2-dev \
+      libsndfile1-dev libspeex-dev libspeexdsp-dev libsqlite3-dev libssl-dev libtiff-dev zlib1g-dev
+
+# fetch <dir> <url> <commit>
+RUN printf '%s\n' '#!/bin/sh' 'set -eu' 'git init -q "$1"' 'git -C "$1" fetch -q --depth 1 "$2" "$3"' \
+      'git -C "$1" checkout -q FETCH_HEAD' 'test "$(git -C "$1" rev-parse HEAD)" = "$3"' > /usr/local/bin/fetch \
+ && chmod 755 /usr/local/bin/fetch
+
+RUN --mount=type=tmpfs,target=/usr/src \
+    fetch /usr/src/spandsp https://github.com/freeswitch/spandsp "$SPANDSP_COMMIT" \
+ && cd /usr/src/spandsp \
+ && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; }
+
+RUN --mount=type=tmpfs,target=/usr/src \
+    fetch /usr/src/sofia-sip https://github.com/freeswitch/sofia-sip "$SOFIA_COMMIT" \
+ && cd /usr/src/sofia-sip \
+ && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; }
+
+# signalwire/freeswitch#3248: without it, adding a media bug discards queued inbound RTP.
+# mod_earshot adds its media bug on a live call, so the fix matters. Drop when FS_VERSION includes it.
+# Outside /usr/src: the tmpfs below would hide it.
+COPY patches/freeswitch-3248.patch /tmp/flush-fix.patch
+
+# An empty conf directory keeps the vanilla config and its default passwords out.
+RUN --mount=type=tmpfs,target=/usr/src \
+    git ls-remote https://github.com/signalwire/freeswitch "refs/tags/$FS_VERSION" | grep -q "^$FS_COMMIT" \
+ && fetch /usr/src/freeswitch https://github.com/signalwire/freeswitch "$FS_COMMIT" \
+ && ldconfig \
+ && cd /usr/src/freeswitch \
+ && git apply /tmp/flush-fix.patch \
+ && { { ./bootstrap.sh -j \
+        && printf '%s\n' applications/mod_commands applications/mod_curl applications/mod_dptools dialplans/mod_dialplan_xml \
+             endpoints/mod_loopback endpoints/mod_sofia event_handlers/mod_event_socket formats/mod_local_stream \
+             formats/mod_native_file formats/mod_sndfile formats/mod_tone_stream languages/mod_lua loggers/mod_console > modules.conf \
+        && ./configure --disable-core-odbc-support --disable-libvpx --disable-libyuv --without-png --without-freetype \
+        && make -j"$(nproc)" && mkdir -p /usr/local/freeswitch/conf && make install; } >/usr/src/build.log 2>&1 \
+      || { tail -80 /usr/src/build.log; false; }; }
+
+# lws build options; async DNS stays off (a use after free in this lws release).
+RUN --mount=type=tmpfs,target=/usr/src \
+    git ls-remote https://github.com/warmcat/libwebsockets "refs/tags/$LWS_VERSION" "refs/tags/$LWS_VERSION^{}" \
+      | grep -q "^$LWS_COMMIT" \
+ && fetch /usr/src/lws https://github.com/warmcat/libwebsockets "$LWS_COMMIT" \
+ && { { cmake -S /usr/src/lws -B /usr/src/lws/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
+          -DLWS_WITH_SSL=ON -DLWS_IPV6=ON -DLWS_WITHOUT_EXTENSIONS=ON -DLWS_WITH_STATIC=OFF \
+          -DLWS_WITHOUT_TESTAPPS=ON -DLWS_WITH_MINIMAL_EXAMPLES=OFF -DLWS_WITHOUT_SERVER=ON -DLWS_WITH_HTTP2=OFF \
+          -DLWS_WITH_HTTP_DIGEST_AUTH=OFF -DLWS_WITH_SECURE_STREAMS=OFF \
+          -DCMAKE_C_FLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=3 -Wformat -Werror=format-security" \
+          -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,relro,-z,now" \
+        && cmake --build /usr/src/lws/build -j"$(nproc)" && cmake --install /usr/src/lws/build; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; }
+
+RUN printf '%s\n' /usr/local/freeswitch/lib > /etc/ld.so.conf.d/freeswitch.conf \
+ && ldconfig
+
+ENV PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig
+
+# mod_earshot, pinned. cmake only prints a status line (no error) when freeswitch.pc is not found
+# and then builds nothing, so the build asserts that the .so exists.
+# EARSHOT_TESTS=OFF: the unit tests are not needed in the image. libopus-dev enables codec=opus.
+FROM fsbase AS earshot
+ARG EARSHOT_COMMIT=d1f274832abc77b699171c2b237c9fdb786e8682
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends libopus-dev
+RUN --mount=type=tmpfs,target=/usr/src \
+    fetch /usr/src/mod_earshot https://github.com/wiringai/mod_earshot "$EARSHOT_COMMIT" \
+ && cd /usr/src/mod_earshot \
+ && { { cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEARSHOT_TESTS=OFF \
+          -DCMAKE_C_FLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=3" \
+          -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,relro,-z,now" \
+        && cmake --build build -j"$(nproc)" \
+        && test -f build/mod_earshot.so \
+        && DESTDIR=/out cmake --install build; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; } \
+ && test -f /out/usr/local/freeswitch/mod/mod_earshot.so
+
+FROM ${DEBIAN} AS runtime
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates libcurl4t64 libedit2 libjpeg62-turbo liblua5.3-0 libminiupnpc18 libnatpmp1t64 libopus0 \
+      libpcre2-8-0 libsndfile1 libspeex1 libspeexdsp1 libsqlite3-0 libssl3t64 libtiff6 libuuid1 zlib1g \
+ && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+ && groupadd -g 10001 freeswitch \
+ && useradd -u 10001 -g 10001 -M -d /usr/local/freeswitch -s /usr/sbin/nologin freeswitch
+COPY --from=fsbase /usr/local/lib/ /usr/local/lib/
+COPY --from=fsbase /usr/local/freeswitch/bin/ /usr/local/freeswitch/bin/
+COPY --from=fsbase /usr/local/freeswitch/lib/ /usr/local/freeswitch/lib/
+COPY --from=fsbase /usr/local/freeswitch/mod/ /usr/local/freeswitch/mod/
+COPY --from=fsbase /etc/ld.so.conf.d/freeswitch.conf /etc/ld.so.conf.d/
+COPY --from=earshot /out/ /
+COPY conf/ /usr/local/freeswitch/conf/
+COPY scripts/ /usr/local/freeswitch/scripts/
+RUN ldconfig \
+ && cd /usr/local/freeswitch \
+ && test -f mod/mod_earshot.so && test -f mod/mod_lua.so && test -f mod/mod_curl.so \
+ && mkdir -p cache db log recordings run storage \
+ && chown freeswitch:freeswitch cache db log recordings run storage
+ENV PATH=/usr/local/freeswitch/bin:$PATH
+USER 10001:10001
+# -np (normal priority): the default "auto" mode tries SCHED_FIFO and nice -10 at startup, which needs
+# CAP_SYS_NICE. The container has no such cap (compose drops all), so every start logged
+# "Failed to set SCHED_FIFO" and "Could not set nice level". The calls fail with or without the
+# hardening; FreeSWITCH keeps running either way. -np skips them. Do not add CAP_SYS_NICE to hide this.
+CMD ["freeswitch", "-nonat", "-nf", "-nort", "-np", "-c"]
+# No licenses label: the image bundles MPL, LGPL and MIT components; see each project's source.
+LABEL org.opencontainers.image.title="fs-voice-agent FreeSWITCH" \
+      org.opencontainers.image.description="FreeSWITCH with mod_earshot for fs-voice-agent" \
+      org.opencontainers.image.version="1.11.4"

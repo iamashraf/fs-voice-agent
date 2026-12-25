@@ -1,0 +1,9 @@
+freeswitch-3248.patch
+
+Origin: a copy of the diff of FreeSWITCH commit c13adcc48c13477680091a1cb235fe694e03dc31 (https://github.com/signalwire/freeswitch/pull/3248,
+not merged upstream, by mirceabh). It changes src/switch_core_media.c, which states "Version: MPL 1.1",
+and the patch header carries SPDX-License-Identifier: MPL-1.1. The header is kept as it is.
+
+Why: without it, adding a media bug (mod_earshot adds one when a stream starts) discards queued
+inbound RTP on a live call. The Containerfile applies it to FreeSWITCH v1.11.4 with git apply.
+Drop it when the FreeSWITCH version in the Containerfile includes the fix.

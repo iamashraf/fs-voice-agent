@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "fs-voice-agent: how a call flows",
+    "output": "docs/architecture.html",
+    "quality_profile": "showcase"
+  },
+  "components": [
+    {
+      "id": "caller",
+      "type": "external",
+      "label": "Caller",
+      "sublabel": "phone or softphone",
+      "pos": [
+        40,
+        190
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "person",
+      "type": "external",
+      "label": "Person or fallback",
+      "sublabel": "dest_support, dest_fallback",
+      "pos": [
+        270,
+        40
+      ],
+      "size": [
+        150,
+        60
+      ]
+    },
+    {
+      "id": "fs",
+      "type": "cloud",
+      "label": "FreeSWITCH",
+      "sublabel": "dialplan, Lua, hooks",
+      "pos": [
+        270,
+        190
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "earshot",
+      "type": "messagebus",
+      "label": "mod_earshot",
+      "sublabel": "twilio proto, 8 kHz",
+      "pos": [
+        500,
+        190
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "transport",
+      "type": "backend",
+      "label": "CallAudio",
+      "sublabel": "marks, clear, send-ahead",
+      "pos": [
+        730,
+        190
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "label": "Session actor",
+      "sublabel": "one task per call",
+      "pos": [
+        960,
+        190
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "turn",
+      "type": "backend",
+      "label": "Turn-taking",
+      "sublabel": "VAD + end of turn",
+      "pos": [
+        960,
+        40
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "reply",
+      "type": "backend",
+      "label": "ReplyEngine",
+      "sublabel": "plain or LangGraph",
+      "pos": [
+        960,
+        340
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "providers",
+      "type": "cloud",
+      "label": "STT, LLM, TTS",
+      "sublabel": "fake or local models",
+      "pos": [
+        960,
+        490
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "lua",
+      "type": "backend",
+      "label": "fsva_place.lua",
+      "sublabel": "asks for a worker",
+      "pos": [
+        270,
+        340
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "dispatcher",
+      "type": "backend",
+      "label": "Dispatcher",
+      "sublabel": "HTTP + control WS",
+      "pos": [
+        500,
+        340
+      ],
+      "size": [
+        130,
+        60
+      ]
+    },
+    {
+      "id": "control",
+      "type": "security",
+      "label": "Worker control",
+      "sublabel": "register, heartbeat",
+      "pos": [
+        730,
+        340
+      ],
+      "size": [
+        130,
+        60
+      ],
+      "tag": "per-call token"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "fsva worker (Python asyncio)",
+      "wraps": [
+        "transport",
+        "session",
+        "turn",
+        "reply",
+        "providers",
+        "control"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "caller",
+      "to": "fs",
+      "label": "SIP/RTP",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c2",
+      "from": "fs",
+      "to": "earshot",
+      "label": "stream"
+    },
+    {
+      "id": "c3",
+      "from": "earshot",
+      "to": "transport",
+      "label": "mu-law WS",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c4",
+      "from": "transport",
+      "to": "session",
+      "label": "events"
+    },
+    {
+      "id": "c5",
+      "from": "session",
+      "to": "transport",
+      "label": "play, clear"
+    },
+    {
+      "id": "c6",
+      "from": "session",
+      "to": "turn",
+      "label": "frames"
+    },
+    {
+      "id": "c7",
+      "from": "session",
+      "to": "reply",
+      "label": "history"
+    },
+    {
+      "id": "c8",
+      "from": "reply",
+      "to": "providers",
+      "label": "LLM"
+    },
+    {
+      "id": "c9",
+      "from": "session",
+      "to": "providers",
+      "label": "STT, TTS",
+      "fromSide": "right",
+      "toSide": "right",
+      "via": [
+        [
+          1140,
+          220
+        ],
+        [
+          1140,
+          520
+        ]
+      ]
+    },
+    {
+      "id": "c10",
+      "from": "fs",
+      "to": "person",
+      "label": "transfer",
+      "variant": "dashed"
+    },
+    {
+      "id": "c11",
+      "from": "fs",
+      "to": "lua",
+      "label": "dialplan"
+    },
+    {
+      "id": "c12",
+      "from": "lua",
+      "to": "dispatcher",
+      "label": "POST call"
+    },
+    {
+      "id": "c13",
+      "from": "dispatcher",
+      "to": "control",
+      "label": "reserve"
+    },
+    {
+      "id": "c14",
+      "from": "control",
+      "to": "transport",
+      "label": "token check",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Audio path",
+      "items": [
+        "Caller audio goes FreeSWITCH to mod_earshot to the worker over one WebSocket",
+        "The dispatcher never carries audio"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Interruption",
+      "items": [
+        "clear stops playout; heard position comes from mark echoes",
+        "History keeps only what the caller heard"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Failure",
+      "items": [
+        "No worker or dispatcher: FreeSWITCH transfers to fallback",
+        "Worker lost mid-call: Lua hook on earshot::error"
+      ]
+    }
+  ]
+}
