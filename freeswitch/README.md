@@ -2,7 +2,7 @@
 
 FreeSWITCH 1.11.4 with mod_earshot, mod_lua and mod_curl, built from pinned commits with no SignalWire token. It answers a call, asks a dispatcher for a worker, streams the audio to that worker over a WebSocket, and falls back to a tone if no worker connects.
 
-Status: built and run on a podman machine (macOS, libkrun, arm64) on 2026-12-24. Against this image, `make verify-live` passes 16/16 checks (the compose stack, see ../docs/real-call.md) and `uv run pytest -m live` passes 6 of 6 tests (a standalone container, below).
+Status: built and run on a podman machine (macOS, libkrun, arm64). Against this image, `make verify-live` passed 20 of 20 checks on 2026-12-25 (the compose stack, see ../docs/real-call.md). `uv run pytest -m live` (a standalone container, below) has not been re-run since the llama3.1:8b default change, so no pass count is claimed.
 
 ## Build and run
 
