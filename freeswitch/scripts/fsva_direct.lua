@@ -3,6 +3,7 @@
 -- would make FreeSWITCH log it at INFO. Never log the worker token.
 local uuid = session:get_uuid()
 local api = freeswitch.API()
+freeswitch.consoleLog("info", "fsva_direct " .. uuid .. " sip_call_id=" .. (session:getVariable("sip_call_id") or "") .. "\n")
 
 local url = freeswitch.getGlobalVariable("fsva_worker_url") or ""
 local token = freeswitch.getGlobalVariable("fsva_worker_token") or ""

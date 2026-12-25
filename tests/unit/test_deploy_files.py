@@ -33,6 +33,12 @@ def test_kamailio_front_is_opt_in_hardened_and_loopback_only() -> None:
     assert "172.29.77.250" in block and "172.29.77.250/32" in XML  # fsva_local treats it as outside
 
 
+def test_every_hop_logs_the_sip_call_id_so_a_call_can_be_traced() -> None:
+    assert "$ci" in (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    for name in ("fsva_place.lua", "fsva_direct.lua"):
+        assert "sip_call_id" in (ROOT / "freeswitch" / "scripts" / name).read_text(), name
+
+
 def test_kamailio_cfg_parses_in_the_image() -> None:
     engine = shutil.which("podman") or shutil.which("docker")
     image = "fsva-kamailio:0.1.0"
