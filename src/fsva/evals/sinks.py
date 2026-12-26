@@ -58,6 +58,15 @@ class JsonlSink:
         self._path.write_text("\n".join(lines) + "\n")
 
 
+def _cell(value: float | None, name: str) -> str:
+    """P pass, F fail, - not applicable. A judge_error score of 1.0 is an error, so it shows E."""
+    if value is None:
+        return "-"
+    if name.startswith("judge_error"):
+        return "E"
+    return "P" if value == 1.0 else "F"
+
+
 def summary(scores: Sequence[Score]) -> str:
     """Case by check grid, then pass rate per check. P pass, F fail, - not applicable."""
     names = sorted({s.name for s in scores})
@@ -66,7 +75,7 @@ def summary(scores: Sequence[Score]) -> str:
     width = max([len(c) for c in cases] + [4])
     rows = [" " * width + " " + " ".join(names)]
     for c in cases:
-        cells = [("P" if by[(c, n)] == 1.0 else "F") if (c, n) in by else "-" for n in names]
+        cells = [_cell(by.get((c, n)), n) for n in names]
         rows.append(
             c.ljust(width) + " " + " ".join(cell.center(len(n)) for cell, n in zip(cells, names, strict=True))
         )
@@ -77,7 +86,11 @@ def summary(scores: Sequence[Score]) -> str:
     for n in names:
         vals = tally[n]
         ok = sum(v == 1.0 for v in vals)
-        rows.append(f"{n}: {ok}/{len(vals)} ({100 * ok // len(vals)}%)")
+        rows.append(
+            f"{n}: {ok} errors"
+            if n.startswith("judge_error")
+            else f"{n}: {ok}/{len(vals)} ({100 * ok // len(vals)}%)"
+        )
     return "\n".join(rows)
 
 

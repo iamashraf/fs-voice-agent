@@ -73,7 +73,7 @@ The checks one reply passes through in `PlainReplyEngine`. Emergency and abuse l
 ![Safety path of one reply](flows/safety-path.svg)
 
 - Native tool calls from the model reach the same guard. That edge is not drawn.
-- `MODEL_TEXT_TOOL_CALL` is a string logged by `plain.py`. It is not in the `Reason` enum.
+- `MODEL_TEXT_TOOL_CALL` is logged by `plain.py` when the model writes a tool call as text for an unknown tool.
 - The transfer reason is logged by the session when the transfer action runs.
 
 ## Transfer and teardown

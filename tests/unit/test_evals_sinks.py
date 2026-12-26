@@ -47,6 +47,12 @@ def test_summary_table_shows_pass_rates() -> None:
     assert "any_of" in text and "1/2" in text and "50%" in text
 
 
+def test_summary_counts_judge_errors_instead_of_a_pass_rate() -> None:
+    text = summary([Score("a", "judge_error.grounded", 1.0, "bool", None)])
+    assert "judge_error.grounded: 1 errors" in text and "100%" not in text
+    assert " E" in text
+
+
 class Wire:
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, str], list[dict[str, object]]]] = []

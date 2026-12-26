@@ -92,6 +92,14 @@ class ReplyProducer:
                     return
 
     async def _synth(self, turn_id: int, index: int, text: str) -> None:
+        log_event(
+            self._log,
+            "tts_chunk",
+            call_id=self._call_id,
+            turn_id=turn_id,
+            index=index,
+            words=len(text.split()),
+        )
         for attempt in (1, 2):
             got = False
             try:

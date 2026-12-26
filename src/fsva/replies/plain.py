@@ -11,7 +11,7 @@ from typing import Any
 
 from fsva.agents.definition import END_TOOL, TRANSFER_TOOL, Agent, ToolContext, ToolSpec
 from fsva.clock import Clock, with_timeout
-from fsva.metrics.log import LOGGER, log_event
+from fsva.metrics.log import LOGGER
 from fsva.providers.base import LanguageModel, TokenDelta, ToolCallRequest
 from fsva.reasons import Reason, log_reason
 from fsva.replies.base import CallAction, ReplyEvent, ReplyRequest, TextDelta, ToolFinished, ToolStarted
@@ -23,9 +23,6 @@ _RAW_JSON_START = (
     "[",
     "`",
 )  # a reply that starts like this is held back until we know it is not a tool call
-_TEXT_TOOL_REASON = (
-    "MODEL_TEXT_TOOL_CALL"  # shortcut: not in the closed Reason enum, move it there when allowed
-)
 
 
 def _text_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]] | None:
@@ -196,7 +193,7 @@ class PlainReplyEngine:
         if p.calls:
             return [], "next"
         # unknown tool or tools off: never speak it, ask once more in words only
-        log_event(self._log, "reason", reason=_TEXT_TOOL_REASON, call_id=self._call_id)
+        log_reason(self._log, Reason.MODEL_TEXT_TOOL_CALL, call_id=self._call_id)
         if st.reasked:
             return [TextDelta(self._agent.fallback_line)], "stop"
         st.reasked = st.tools_off = True

@@ -28,7 +28,7 @@ Each code is logged as `{"event": "reason"}`. No caller text goes in the line.
 | `DRAIN_TRANSFER` | `src/fsva/worker/worker.py` |
 | `NO_CAPACITY` | `src/fsva/dispatcher/server.py` |
 
-`EMERGENCY` is logged when an emergency phrase matches. A reply that is a raw tool-call JSON is dropped and logged as `MODEL_TEXT_TOOL_CALL` (this one is not yet in the `Reason` enum).
+`EMERGENCY` is logged when an emergency phrase matches. A reply that is a raw tool-call JSON is dropped and logged as `MODEL_TEXT_TOOL_CALL`.
 
 ## Not covered
 

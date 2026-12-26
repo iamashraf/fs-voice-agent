@@ -21,6 +21,9 @@ class Reason(StrEnum):
     TRANSFER = "TRANSFER"  # the agent handed the call to a person
     EMERGENCY = "EMERGENCY"  # the agent said the emergency line and ended the call
     ABUSE_WARNED = "ABUSE_WARNED"  # the caller was abusive: the agent gave its one fixed warning
+    MODEL_TEXT_TOOL_CALL = (
+        "MODEL_TEXT_TOOL_CALL"  # the model wrote a tool call as text for an unknown or disabled tool
+    )
 
 
 def log_reason(log: logging.Logger, reason: Reason, **fields: Any) -> None:
