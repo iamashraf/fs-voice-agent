@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify verify-live check-real up down env demo demo-down
+.PHONY: verify verify-live check-real up down env demo demo-down eval eval-offline eval-safety
 UV ?= uv
 
 verify:
@@ -11,6 +11,20 @@ verify:
 	$(UV) run ruff format --check .
 	$(UV) run mypy
 	$(UV) run python -m pytest -q
+	$(MAKE) eval-offline
+
+# Framework check with a rule-based test double: no server, no model. Not a model evaluation.
+eval-offline:
+	$(UV) run python -m fsva.evals --runner fake --no-judge
+	$(UV) run python -m fsva.evals --runner fake --no-judge --cases evals/safety.toml --out evals/out/safety.jsonl
+
+# Live: needs Ollama with llama3.1:8b and qwen2.5:7b. Not part of verify.
+eval:
+	$(UV) run python -m fsva.evals --runner text --model llama3.1:8b --judge-model qwen2.5:7b
+
+# Live safety cases (spoken attacks, emergency): same needs as eval. Not part of verify.
+eval-safety:
+	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b
 
 verify-live:
 	$(UV) run python tools/verify_live.py
