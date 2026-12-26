@@ -1,7 +1,7 @@
 # fs-voice-agent
 
 > [!NOTE]
-> **Prototype, not production.** This is a bare-minimum version of the pattern. It runs on local models on one laptop with no GPU, so a reply takes about 1.5 to 3 seconds. Hosted speech and language models would be faster. It has no load test, SIP and the softphone are unauthenticated, and the evals are a small sample. See [Known limits](#known-limits).
+> **Prototype, not production.** This is a bare-minimum version of the pattern. It runs on local models on one laptop with no GPU, so a reply takes about 1 to 3 seconds. Hosted speech and language models would be faster. It has no load test, SIP and the softphone are unauthenticated, and the evals are a small sample. See [Known limits](#known-limits).
 
 A prototype for running a voice AI agent with FreeSWITCH. It can run on local models, handles interruptions and hands the caller to a person.
 
@@ -16,7 +16,7 @@ A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earsho
 
 ![Three recorded scenes: a 7-turn call, safety cases (injection, emergency, abuse then transfer) and a transfer with a barge-in. Transcript on the left, latency per turn on the right](docs/demo.gif)
 
-| 343 tests | 20 of 20 live checks | 7-turn real call | 1.8 s median | about 3 s fallback |
+| 343 tests | 20 of 20 live checks | 7-turn real call | 1.3 s median | about 3 s fallback |
 |---|---|---|---|---|
 | `make verify` | `make verify-live`, fake providers | llama3.1:8b, Whisper base.en, Kokoro | speech end to first audio, warm turns | to a person when the worker dies |
 
@@ -28,13 +28,13 @@ The first 4 of 7 turns of a recorded call on 2026-12-26 (llama3.1:8b, Whisper ba
 
 ```text
 caller  What time do you open on Saturday?
-agent   [1806 ms] We open at 9 a.m. on Saturday.
+agent   [1305 ms] We open at 9 a.m. on Saturday.
 caller  And are you open on Sunday too?
-agent   [1611 ms] No, we're closed on Sunday.
+agent   [1308 ms] No, we're closed on Sundays.
 caller  Where is your store located?
-agent   [2164 ms] Our store is located at 12 example street in Springfield.
+agent   [1925 ms] Our store is located at 12 example street in Springfield.
 caller  What is your return policy?
-agent   [2145 ms] You can return an item within 30 days with a receipt.
+agent   [1492 ms] You can return items within 30 days with a receipt.
 ```
 
 ### Follow one call across the hops
@@ -84,7 +84,7 @@ Fake providers (scripted text, a tone for speech) run by default. For local mode
 
 ## How it works
 
-Sequence diagrams of the main paths are in [docs/flows.md](docs/flows.md).
+Diagrams of the components, session states and main paths are in [docs/flows.md](docs/flows.md).
 
 ![Component diagram: caller, FreeSWITCH with mod_earshot, the worker, and the dispatcher](docs/architecture.png)
 
@@ -113,7 +113,7 @@ Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 | `make verify` | 343 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 20 of 20 checks pass on fake providers |
 | Real SIP calls | A 7-turn call, 14 single-question calls (facts, an unknown question, an injection, abuse, an emergency, a transfer, a barge-in) and 5 safety re-runs on 2026-12-26, all through Kamailio. A hangup on goodbye |
-| Speech end to first audio | Median 1.8 s, max 2.2 s over 7 turns of one call. 14 single-question calls: 1.7 to 3.7 s, median 2.1 s. An earlier build measured 2.04 s with a shorter prompt |
+| Speech end to first audio | Median 1.3 s, max 2.7 s over 7 turns of one call. 14 single-question calls: 1.0 to 2.4 s, median 1.5 s. An earlier build measured 2.04 s with a shorter prompt |
 | Fallback, worker killed mid-call | About 3 s |
 
 Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whisper base.en, llama3.1:8b, Kokoro v1.0, model already loaded. Two calls on one machine. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
