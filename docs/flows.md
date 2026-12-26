@@ -9,7 +9,7 @@ FreeSWITCH asks the dispatcher for a worker, then starts `mod_earshot` against i
 ![Place a call: Caller, Kamailio, FreeSWITCH, Dispatcher, Worker and mod_earshot](flows/place-call.svg)
 
 - `mod_earshot` runs inside FreeSWITCH. The diagram draws it as its own box to show the WebSocket.
-- The dispatcher retries once with a second worker before the fallback. That retry is not drawn.
+- If the first worker fails to connect, `fsva_place.lua` asks the dispatcher again with that worker excluded (up to 2 attempts) before the fallback. The second attempt is not drawn.
 
 ## One turn
 
