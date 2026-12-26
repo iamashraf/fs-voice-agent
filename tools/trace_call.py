@@ -188,7 +188,10 @@ def to_otlp(events: list[Event], service: str = "fs-voice-agent") -> dict[str, A
         if hop_events:
             names = [_name(e) for e in hop_events]
             merged = _safe({k: v for e in hop_events for k, v in e.fields})
-            attrs = {"events": "; ".join(names), **_io(names, merged or names[-1])}
+            attrs = {
+                "events": "; ".join(names),
+                **_io({"events": names}, merged or {"last_event": names[-1]}),
+            }
             reasons = [str(dict(e.fields).get("reason")) for e in hop_events if e.what == "reason"]
             if reasons:
                 attrs["reasons"] = ", ".join(reasons)

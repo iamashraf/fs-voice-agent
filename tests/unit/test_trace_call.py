@@ -126,6 +126,11 @@ def test_every_span_has_langfuse_input_and_output_so_the_preview_is_not_empty() 
         assert attrs.get("langfuse.observation.input"), s["name"]
         assert attrs.get("langfuse.observation.output"), s["name"]
         assert "undefined" not in attrs["langfuse.observation.output"]
+        for key in ("langfuse.observation.input", "langfuse.observation.output"):
+            assert not isinstance(json.loads(attrs[key]), list), (
+                s["name"],
+                key,
+            )  # a JSON array renders as chat messages
     turn3 = next(s for s in spans if s["name"] == "turn 3")
     out = {a["key"]: a["value"]["stringValue"] for a in turn3["attributes"]}["langfuse.observation.output"]
     assert json.loads(out)["outcome"] == "completed"
