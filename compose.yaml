@@ -128,6 +128,7 @@ services:
       FSVA_OLLAMA_URL: ${FSVA_OLLAMA_URL:-http://host.containers.internal:11434}
       FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.1:8b}
       FSVA_WHISPER_MODEL: ${FSVA_WHISPER_MODEL:-base.en}
+      FSVA_WHISPER_THREADS: ${FSVA_WHISPER_THREADS:-4}
       FSVA_KOKORO_MODEL: ${FSVA_KOKORO_MODEL:-/models/kokoro-v1.0.onnx}
       FSVA_KOKORO_VOICES: ${FSVA_KOKORO_VOICES:-/models/voices-v1.0.bin}
       FSVA_SILERO_MODEL: ${FSVA_SILERO_MODEL:-/models/silero_vad.onnx}

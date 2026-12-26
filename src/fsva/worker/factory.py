@@ -7,6 +7,7 @@ import os
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from fsva.agents.definition import Agent
 from fsva.clock import Clock
@@ -83,10 +84,11 @@ def build_session(  # noqa: PLR0913  composition root: it wires every collaborat
 
 def local_providers(env: dict[str, str]) -> Providers:
     """Local default: no keys. FSVA_STT/LLM/TTS/VAD pick each piece; fallbacks are labelled in logs."""
-    from fsva.providers.local import KokoroTts, OllamaLlm, SayTts, WhisperStt
+    from fsva.providers.local import KokoroTts, OllamaLlm, SayTts, WhisperStt, warm_up
     from fsva.turn.vad import SileroVad
 
     stt_model = env.get("FSVA_WHISPER_MODEL", "base.en")
+    threads = int(env.get("FSVA_WHISPER_THREADS", "4"))
     llm_model = env.get("FSVA_OLLAMA_MODEL", "llama3.2")
     ollama = env.get("FSVA_OLLAMA_URL", "http://localhost:11434")
     kokoro = env.get("FSVA_KOKORO_MODEL", "")
@@ -107,11 +109,13 @@ def local_providers(env: dict[str, str]) -> Providers:
         "kokoro" if use_kokoro else "FALLBACK macOS say",
         "silero" if use_silero else "FALLBACK energy",
     )
-    WhisperStt(stt_model)  # load now: a model load inside the first call would block the event loop
+    # load and warm now: a model load or first-use setup inside the first call would stall it
+    warming: list[Any] = [WhisperStt(stt_model, cpu_threads=threads)]
     if use_kokoro:
-        KokoroTts(kokoro, voices)
+        warming.append(KokoroTts(kokoro, voices))
+    warm_up(*warming)
     return Providers(
-        stt=lambda: WhisperStt(stt_model),
+        stt=lambda: WhisperStt(stt_model, cpu_threads=threads),
         llm=lambda: OllamaLlm(llm_model, ollama),
         tts=(lambda: KokoroTts(kokoro, voices, env.get("FSVA_KOKORO_VOICE", "af_heart")))
         if use_kokoro

@@ -34,17 +34,17 @@ async def _in_thread(fn: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 @functools.cache
-def _whisper(model: str, device: str, compute_type: str) -> Any:
+def _whisper(model: str, device: str, compute_type: str, cpu_threads: int) -> Any:
     from faster_whisper import WhisperModel
 
-    return WhisperModel(model, device=device, compute_type=compute_type)
+    return WhisperModel(model, device=device, compute_type=compute_type, cpu_threads=cpu_threads)
 
 
 class WhisperStt:
     """Whisper invents words from noise: we only push audio the VAD marked as speech (plus pre-roll),
     turn off conditioning on earlier text, and drop segments that look like silence or guesses."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  model settings with defaults
         self,
         model: str = "base.en",
         device: str = "cpu",
@@ -52,12 +52,17 @@ class WhisperStt:
         rate: int = 8000,
         max_no_speech: float = 0.6,
         min_logprob: float = -1.0,
+        cpu_threads: int = 4,  # 8 is faster alone (146 vs 214 ms) but stalls under CPU contention: 4 stayed at about 700 ms STT in A/B runs on a loaded host
     ):
-        self._model = _whisper(model, device, compute_type)
+        self._model = _whisper(model, device, compute_type, cpu_threads)
         self._rate = rate
         self._buf = bytearray()
         self._max_no_speech = max_no_speech
         self._min_logprob = min_logprob
+
+    def warm(self) -> None:
+        """One dummy transcription so the first caller does not pay for first-use setup."""
+        self._run(np.zeros(16000, dtype=np.float32))
 
     async def push(self, pcm: bytes) -> None:
         self._buf += pcm
@@ -165,12 +170,26 @@ class KokoroTts:
     def sample_rate(self) -> int:
         return 24000
 
+    def warm(self) -> None:
+        """First synthesis is about 3x slower than later ones (990 vs 333 ms): pay it at startup."""
+        self._tts.create("Warm up.", voice=self._voice, speed=self._speed, lang="en-us")
+
     async def speak(self, text: str) -> AsyncIterator[bytes]:
         samples, rate = await _in_thread(
             self._tts.create, text, voice=self._voice, speed=self._speed, lang="en-us"
         )
         pcm = (np.clip(np.asarray(samples), -1.0, 1.0) * 32767).astype("<i2").tobytes()
         yield pcm if rate == 24000 else resample(pcm, int(rate), 24000)
+
+
+def warm_up(*models: Any) -> None:
+    """Blocking, for startup before the worker serves calls. A failed warm-up only costs the first caller."""
+    for m in models:
+        try:
+            m.warm()
+            _log.info("warm-up done for %s", type(m).__name__)
+        except Exception as e:
+            _log.warning("warm-up failed for %s: %r", type(m).__name__, e)
 
 
 class SayTts:
