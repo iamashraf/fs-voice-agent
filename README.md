@@ -9,9 +9,9 @@ A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earsho
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 
-![Recorded 8-turn call: the caller asks about opening hours, the agent answers, and a latency table fills in per turn](docs/demo.gif)
+![Recorded 7-turn call: the caller asks about opening hours, the agent answers, and a latency table fills in per turn](docs/demo.gif)
 
-| 325 tests | 20 of 20 live checks | 8-turn real call | 2.04 s median | about 3 s fallback |
+| 325 tests | 20 of 20 live checks | 7-turn real call | 2.4 s median | about 3 s fallback |
 |---|---|---|---|---|
 | `make verify` | `make verify-live`, fake providers | llama3.1:8b, Whisper base.en, Kokoro | speech end to first audio, warm turns | to a person when the worker dies |
 
@@ -19,17 +19,17 @@ Real-call numbers come from one Apple M5 Pro Mac, CPU only. Details: [Measured](
 
 ## See it work
 
-The first 4 of 8 turns of a recorded call. The caller text is what Whisper heard. The agent text is a Whisper caption of the recorded audio. The number is milliseconds from the end of caller speech to the first agent audio heard.
+The first 4 of 7 turns of a recorded call on 2026-12-26 (llama3.1:8b, Whisper base.en, Kokoro, through Kamailio). The caller text is the line the test caller played. The agent text is a Whisper caption of the recorded audio. The number is milliseconds from the end of caller speech to the first agent audio heard.
 
 ```text
-caller  Hi, are you open on Sunday?
-agent   [2358 ms] No, we're closed on Sundays. We're open from 9 a.m. to 6 p.m. on Mondays through Saturdays.
-caller  What about Saturday? What time do you close?
-agent   [2040 ms] We close at 6 p.m. on Saturdays.
+caller  What time do you open on Saturday?
+agent   [2405 ms] We open at 9 a.m. on Saturdays.
+caller  And are you open on Sunday too?
+agent   [2223 ms] No, we're closed on Sundays.
 caller  Where is your store located?
-agent   [2500 ms] Our store is located at 12 example street in Springfield.
+agent   [3345 ms] Our store is located at 12 example street in Springfield.
 caller  What is your return policy?
-agent   [2000 ms] You can return items within 30 days with a receipt.
+agent   [3302 ms] You can return items within 30 days with a receipt.
 ```
 
 ### Follow one call across the hops
@@ -67,7 +67,7 @@ Fake providers (scripted text, a tone for speech) run by default. For local mode
 
 | Scenario | Command | What was observed |
 |---|---|---|
-| Call from a phone or softphone | `make up`, then dial `sip:5000@127.0.0.1:5080` | 8-turn call with real models, every fact answered right. [Setup](docs/real-call.md). baresip 1.1.0 was run, GUI softphones were not |
+| Call from a phone or softphone | `make up`, then dial `sip:5000@127.0.0.1:5080` | 7-turn call with real models: every fact in the FACTS answered right, and an unlisted question gets "I do not have that information". [Setup](docs/real-call.md). baresip 1.1.0 was run, GUI softphones were not |
 | Call from a browser | `make demo`, open http://localhost:8088 | Chrome received 842 RTP packets from the agent in 16 s |
 | Interrupt the agent | speak over the agent on any call; `make verify-live` checks it | Playout stops in about 0.3 s (294 and 297 ms in two fake-provider calls, measured by the test caller). The history keeps the heard part marked `[interrupted]` |
 | Lose the worker | `make verify-live` | Stopped or killed worker: the caller hears a fallback tone and FreeSWITCH ends the call. About 3 s after a kill |
@@ -103,8 +103,8 @@ Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 |---|---|
 | `make verify` | 325 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 20 of 20 checks pass on fake providers |
-| Real SIP calls | Two 8-turn calls with every fact right, a transfer call and a barge-in call. A hangup on goodbye |
-| Speech end to first audio | Median 2.04 s over 7 warm turns in each of two calls (max 2.50 s). First turn 1.68 to 2.36 s |
+| Real SIP calls | A 7-turn call, a transfer call and a barge-in call on 2026-12-26, all through Kamailio. A hangup on goodbye |
+| Speech end to first audio | Median 2.4 s, max 3.3 s over 7 turns of one call. An earlier build with a shorter prompt measured a median of 2.04 s (max 2.50 s). The longer safety prompt and a second model round on turns where a tool call is blocked add time |
 | Fallback, worker killed mid-call | About 3 s |
 
 Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whisper base.en, llama3.1:8b, Kokoro v1.0, model already loaded. Two calls on one machine. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).

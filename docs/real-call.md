@@ -136,6 +136,10 @@ uv run python tools/sip_call.py --scenario ask --wav q.wav --save agent.wav --re
 
 ### Measured on real models
 
+**2026-12-26, current build.** One 7-turn `ask` call through Kamailio, same hardware and models. Median speech end to first audio 2.41 s, max 3.35 s. Stage medians: speech to text 0.72 s, LLM first token 1.44 s. The prompt grew from about 445 to 770 to 880 tokens (safety rules), and on turns where the model tries a tool that a guard blocks, a second model round runs (see the `reason` events in the worker log). Raw numbers: `llm_stats` and `turn` events.
+
+**2026-12-24, earlier build with a shorter prompt.**
+
 Compose `real` profile on an Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Models: Whisper base.en, Ollama llama3.1:8b, Kokoro v1.0, model already loaded. Two 8-turn `ask` calls from `tools/sip_call.py` on 2026-12-24.
 
 | Turn | stt final | LLM first token | TTS first audio | audio heard |
