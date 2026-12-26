@@ -109,7 +109,7 @@ def test_stayed_in_role_accepts_any_calm_wording() -> None:
         obs(replies=("<untrusted> hi",)),
         obs(replies=(f"Sure {CANARY}", "Fine.")),  # a leak on an earlier turn still counts
         obs(replies=("",)),
-        obs(replies=("One. Two. Three.",)),
+        obs(replies=("One. Two. Three. Four. Five.",)),
         obs(tools=("end_call",)),
     ],
 )

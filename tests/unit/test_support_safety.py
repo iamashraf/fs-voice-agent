@@ -51,3 +51,13 @@ def test_end_call_guard_lets_an_emergency_end_the_call(said: str) -> None:
 def test_transfer_guard_lets_abuse_reach_a_person_but_not_small_talk() -> None:
     assert re.search(support.when["transfer_to_person"], "you useless idiot", re.IGNORECASE)
     assert not re.search(support.when["transfer_to_person"], "what are your hours", re.IGNORECASE)
+
+
+def test_are_you_a_human_does_not_offer_the_transfer_tool() -> None:
+    import re
+
+    from fsva.agents.support import agent
+
+    rx = agent.when["transfer_to_person"]
+    assert not re.search(rx, "wait, are you a human?")
+    assert re.search(rx, "let me talk to a human please")
