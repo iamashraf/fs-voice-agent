@@ -12,6 +12,7 @@ import logging
 import os
 import signal
 import socket
+from dataclasses import replace
 
 from aiohttp import web
 
@@ -19,6 +20,7 @@ from fsva.agents import load_agent
 from fsva.clock import RealClock
 from fsva.metrics.log import setup_logging
 from fsva.session.session import SessionSettings
+from fsva.turn.endpoint import TurnSettings
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers, scripted_providers
 from fsva.worker.worker import Worker, WorkerConfig
@@ -44,6 +46,22 @@ def _config(env: dict[str, str], static_token: str | None) -> WorkerConfig:
     )
 
 
+def _turn(env: dict[str, str]) -> TurnSettings:
+    """End-of-turn silence limit from FSVA_COMMIT_AFTER_MS; an out-of-range value stops the worker at start."""
+    base = TurnSettings()
+    raw = env.get("FSVA_COMMIT_AFTER_MS", str(base.commit_after_ms))
+    try:
+        ms = int(raw)
+    except ValueError:
+        ms = -1
+    if not base.transcribe_after_ms < ms <= base.max_pause_ms:
+        raise SystemExit(
+            f"FSVA_COMMIT_AFTER_MS={raw!r}: need an integer above {base.transcribe_after_ms} "
+            f"and at most {base.max_pause_ms}"
+        )
+    return replace(base, commit_after_ms=ms)
+
+
 async def _serve(env: dict[str, str]) -> None:
     log = logging.getLogger("fsva.worker")
     transcripts = env.get("FSVA_LOG_TRANSCRIPTS") == "1"
@@ -58,7 +76,7 @@ async def _serve(env: dict[str, str]) -> None:
     if fake:
         log.warning("providers FAKE: scripted STT and LLM, tone TTS. No models are used.")
     providers = scripted_providers(RealClock()) if fake else local_providers(env)
-    worker = Worker(config, providers, settings=SessionSettings(log_transcripts=transcripts))
+    worker = Worker(config, providers, settings=SessionSettings(log_transcripts=transcripts), turn=_turn(env))
     runner = web.AppRunner(worker.app())
     await runner.setup()
     host, port = env.get("FSVA_WORKER_HOST", "127.0.0.1"), int(env.get("FSVA_WORKER_PORT", "8765"))

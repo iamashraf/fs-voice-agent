@@ -17,7 +17,7 @@ from fsva.replies.base import ReplyEngine
 from fsva.replies.plain import PlainReplyEngine
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallAudio, CallControl
-from fsva.turn.endpoint import RuleEndOfTurn
+from fsva.turn.endpoint import RuleEndOfTurn, TurnSettings
 from fsva.turn.vad import EnergyVad, Vad
 
 
@@ -66,6 +66,7 @@ def build_session(  # noqa: PLR0913  composition root: it wires every collaborat
     clock: Clock,
     settings: SessionSettings | None = None,
     logger: logging.Logger | None = None,
+    turn: TurnSettings | None = None,
 ) -> Session:
     return Session(
         agent=agent,
@@ -78,6 +79,7 @@ def build_session(  # noqa: PLR0913  composition root: it wires every collaborat
         eot=RuleEndOfTurn(),
         clock=clock,
         settings=settings,
+        turn=turn,
         logger=logger,
     )
 

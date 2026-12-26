@@ -100,6 +100,7 @@ services:
       FSVA_DISPATCHER_URL: ws://dispatcher:8780/v1/workers
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
       FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}
+      FSVA_COMMIT_AFTER_MS: ${FSVA_COMMIT_AFTER_MS:-600}
     healthcheck: &http-health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
       interval: 5s

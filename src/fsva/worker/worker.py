@@ -25,6 +25,7 @@ from fsva.reasons import Reason, log_reason
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
 from fsva.transport.earshot import EarshotCall
+from fsva.turn.endpoint import TurnSettings
 from fsva.worker.factory import Providers, build_session
 
 PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
@@ -77,11 +78,13 @@ class Worker:
         providers: Providers,
         clock: Clock | None = None,
         settings: SessionSettings | None = None,
+        turn: TurnSettings | None = None,
     ):
         self.config = config
         self._providers = providers
         self._clock = clock or RealClock()
         self._settings = settings
+        self._turn = turn
         self.metrics = WorkerMetrics()
         self._log = logging.getLogger(f"{LOGGER}.worker.{id(self):x}")  # sessions log here too
         self._log.setLevel(logging.INFO)  # so metrics see events even when the root level is higher
@@ -137,7 +140,9 @@ class Worker:
 
     def _start(self, uuid: str, token: str, agent: Agent) -> LiveCall:
         call = EarshotCall(CallInfo(uuid, 8000, {"agent": agent.name}), self._clock)
-        session = build_session(agent, call, call, self._providers, self._clock, self._settings, self._log)
+        session = build_session(
+            agent, call, call, self._providers, self._clock, self._settings, self._log, self._turn
+        )
         live = LiveCall(uuid, token, call, session)
         self.calls[uuid] = live
         live.task = asyncio.create_task(self._run(live))
