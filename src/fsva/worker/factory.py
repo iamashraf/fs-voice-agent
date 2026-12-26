@@ -47,9 +47,11 @@ def scripted_providers(clock: Clock) -> Providers:
     )
 
 
-def make_engine(agent: Agent, llm: LanguageModel, clock: Clock, call_id: str) -> ReplyEngine:
+def make_engine(
+    agent: Agent, llm: LanguageModel, clock: Clock, call_id: str, logger: logging.Logger | None = None
+) -> ReplyEngine:
     if agent.engine == "plain":
-        return PlainReplyEngine(llm, agent, clock=clock, call_id=call_id)
+        return PlainReplyEngine(llm, agent, clock=clock, call_id=call_id, logger=logger)
     from fsva.replies.langgraph_engine import LangGraphReplyEngine  # optional extra
 
     return LangGraphReplyEngine(agent.engine, llm, agent, clock=clock, call_id=call_id)
@@ -70,7 +72,7 @@ def build_session(
         control=control,
         stt=providers.stt(),
         tts=providers.tts(),
-        engine=make_engine(agent, providers.llm(), clock, audio.info.call_id),
+        engine=make_engine(agent, providers.llm(), clock, audio.info.call_id, logger),
         vad=providers.vad(),
         eot=RuleEndOfTurn(),
         clock=clock,

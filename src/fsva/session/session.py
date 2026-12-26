@@ -16,12 +16,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-from fsva.agents.definition import Agent
+from fsva.agents.definition import TRANSFER_TOOL, Agent
 from fsva.audio import frame_bytes, ms_bytes, pcm_ms, resample, rms_dbfs
 from fsva.clock import Clock
 from fsva.inbox import Inbox
-from fsva.metrics.log import LOGGER, log_event
+from fsva.metrics.log import LOGGER, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
+from fsva.reasons import Reason, log_reason
 from fsva.replies.base import (
     CallAction,
     Message,
@@ -427,7 +428,7 @@ class Session:
         )
         self._reply, self.state, self._hold, self._speaking_since = r, State.THINKING, False, None
         self._cancel_timer("no_answer")
-        fields: dict[str, Any] = {"text": text} if self.s.log_transcripts else {}
+        fields: dict[str, Any] = {"text": redact(text)} if self.s.log_transcripts else {}
         log_event(self._log, "turn_committed", call_id=self.call_id, turn_id=r.turn_id, **fields)
         req = ReplyRequest(r.turn_id, tuple(self.history), dict(self.engine_state))
         r.task = self._spawn(self._run_engine(r.turn_id, req))
@@ -762,6 +763,7 @@ class Session:
             if self._no_answer_tries <= self.s.no_answer_tries:
                 self._speak_fixed(self.s.still_there)
             else:
+                log_reason(self._log, Reason.NO_ANSWER, call_id=self.call_id)
                 self._speak_fixed(self.s.goodbye, CallAction("hangup"), forced=True)
         elif name == "ack_wait" and self.state is State.MAYBE_INTERRUPTED:
             if self._transcript is None or not self._transcript.text.strip():
@@ -771,12 +773,14 @@ class Session:
         elif name == "dtmf":
             await self._commit_digits()
         elif name == "max_agent" and self.state is not State.CLOSING:
+            log_reason(self._log, Reason.CALL_CAP, call_id=self.call_id)
             await self._cancel_reply(save_heard=True)
             if self._user_open:
                 await self._close_user_turn()
             self._speak_fixed(self.s.goodbye, CallAction("hangup"), forced=True)
         elif name == "reconnect_hold" and self._lost:
             log_event(self._log, "reconnect_gave_up", call_id=self.call_id)
+            log_reason(self._log, Reason.CONNECTION_LOST, call_id=self.call_id)
             self._end = EndReason.LOST
         elif name == "close_wait" and self._end is None:
             self._end = self._closing_reason  # transport never reported the end: do not wait forever
@@ -804,6 +808,11 @@ class Session:
         log_event(
             self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=action.destination
         )
+        if action.kind == "transfer":
+            if action.destination == self.agent.fallback:
+                log_reason(self._log, Reason.WORKER_FALLBACK, call_id=self.call_id)
+            else:
+                log_reason(self._log, Reason.TRANSFER, call_id=self.call_id, tool=TRANSFER_TOOL)
         try:
             if action.kind == "transfer":
                 await self.control.transfer(action.destination or self.agent.fallback)
@@ -818,6 +827,7 @@ class Session:
         self._set_timer("close_wait", self.s.close_wait_s)
 
     async def _safe_fallback(self) -> None:
+        log_reason(self._log, Reason.WORKER_FALLBACK, call_id=self.call_id)
         try:
             await asyncio.wait_for(self.control.transfer(self.agent.fallback), 2.0)
         except Exception as e:

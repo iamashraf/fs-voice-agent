@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, get_type_hints
+
+from fsva.replies.untrusted import UNTRUSTED_PREAMBLE
 
 ToolFn = Callable[..., Awaitable[str]]
 
@@ -60,6 +63,7 @@ def spec_from_function(fn: ToolFn, timeout_s: float, spoken: tuple[str, ...] = (
 
 TRANSFER_TOOL = "transfer_to_person"
 END_TOOL = "end_call"
+TRANSFER_LINE = "Sure, I'll transfer you to a person now."
 
 
 class Agent:
@@ -73,16 +77,27 @@ class Agent:
         engine: Any = "plain",
         fallback: str = "fsva_to_fallback",
         when: Mapping[str, str] | None = None,
+        transfer_line: str = TRANSFER_LINE,
+        emergency_line: str | None = None,
     ):
         self.name = name
-        self.instructions = instructions
+        self.instructions = f"{instructions}\n{UNTRUSTED_PREAMBLE}"
         self.greeting = greeting
         self.voice = voice
         self.transfer_to = dict(transfer_to or {})
         self.engine = engine
         self.fallback = fallback
+        self.transfer_line = transfer_line  # said when the model asks for a transfer but says nothing itself
+        self.emergency_line = (
+            emergency_line  # if the model says it and calls end_call, the engine logs EMERGENCY
+        )
         self.when = dict(when or {})  # built-in tool name -> regex on the latest caller message
         self._tools: dict[str, ToolSpec] = {}
+
+    @property
+    def prompt_version(self) -> str:
+        """Names the exact instructions a call or an eval ran with."""
+        return hashlib.sha256(self.instructions.encode()).hexdigest()[:12]
 
     def tool(self, timeout_s: float = 5.0, spoken: tuple[str, ...] = ()) -> Callable[[ToolFn], ToolFn]:
         def register(fn: ToolFn) -> ToolFn:

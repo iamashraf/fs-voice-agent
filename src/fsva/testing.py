@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -20,6 +22,12 @@ from fsva.transport.fake import FakeCallAudio, FakeCallControl
 from fsva.turn.endpoint import RuleEndOfTurn
 from fsva.turn.vad import EnergyVad
 from fsva.worker.factory import make_engine
+
+
+def logged_reasons(caplog: Any) -> list[dict[str, Any]]:
+    """Fields of every reason event a test captured with caplog."""
+    records: list[logging.LogRecord] = caplog.records
+    return [r.__dict__["fsva_fields"] for r in records if r.__dict__.get("fsva_event") == "reason"]
 
 
 def speech_pcm(code: int, ms: int, rate: int = 8000) -> bytes:

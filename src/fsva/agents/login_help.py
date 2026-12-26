@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 
 from fsva.agents.definition import Agent, ToolContext
 from fsva.providers.base import LanguageModel, TokenDelta
+from fsva.replies.untrusted import UNTRUSTED_PREAMBLE, untrusted, wrap_callers
 
 _LOCKED = {"jsmith", "alee"}  # demo data
 SENT_RESETS: dict[str, str] = {}  # request_id -> username; a repeat request id sends nothing new
@@ -52,8 +53,11 @@ async def _extract_username(text: str, llm: LanguageModel) -> str | None:
         return words[0]
     # one LLM call at most before the reply starts
     msgs = [
-        {"role": "system", "content": "Reply with only the username in the text, or NONE."},
-        {"role": "user", "content": text},
+        {
+            "role": "system",
+            "content": f"Reply with only the username in the text, or NONE. {UNTRUSTED_PREAMBLE}",
+        },
+        {"role": "user", "content": untrusted(text)},
     ]
     out = "".join([ev.text async for ev in llm.reply(msgs, []) if isinstance(ev, TokenDelta)]).strip().lower()
     return None if not out or out == "none" else re.sub(r"[^a-z0-9_.]", "", out)[:32] or None
@@ -111,8 +115,11 @@ async def confirm_reset(state: LoginState) -> LoginState:
 async def done(state: LoginState) -> LoginState:
     c = _cfg()
     msgs = [
-        {"role": "system", "content": "You help callers log in. One short spoken sentence."},
-        *state.get("history", []),
+        {
+            "role": "system",
+            "content": f"You help callers log in. One short spoken sentence. {UNTRUSTED_PREAMBLE}",
+        },
+        *wrap_callers(state.get("history", [])),
     ]
     write = get_stream_writer()
     async for ev in c["llm"].reply(msgs, []):  # tokens stream straight out

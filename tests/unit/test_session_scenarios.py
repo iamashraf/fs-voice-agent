@@ -4,6 +4,7 @@ import asyncio
 
 from fsva.providers.base import LlmEvent, TokenDelta, ToolCallRequest
 from fsva.replies.base import Message
+from fsva.replies.untrusted import untrusted
 from fsva.session.session import SessionSettings, State
 from fsva.testing import make_rig
 from fsva.transport.base import EndReason
@@ -129,7 +130,7 @@ async def test_s6_interrupt_before_first_audio_nothing_of_old_reply_heard() -> N
     rig.say(2, 600)
     await rig.advance(5.0)
     assert len(rig.llm.calls) == 2
-    assert rig.llm.calls[1][-1] == {"role": "user", "content": "what are your hours on saturday"}
+    assert rig.llm.calls[1][-1] == {"role": "user", "content": untrusted("what are your hours on saturday")}
     assert not [uid for _, uid in rig.audio.frames if uid.startswith("u2-")]
     assert rig.session.history[1:] == [
         Message("user", "what are your hours on saturday"),
@@ -179,7 +180,7 @@ async def test_keypad_interrupts_and_digits_go_to_model_as_one_message() -> None
     await rig.advance(2.0)
     assert rig.audio.clears == 1
     assert rig.session.history[2].content.endswith("[interrupted]")
-    assert rig.llm.calls[1][-1] == {"role": "user", "content": "[keypad] 12"}
+    assert rig.llm.calls[1][-1] == {"role": "user", "content": untrusted("[keypad] 12")}
 
 
 TRANSFER: list[LlmEvent] = [

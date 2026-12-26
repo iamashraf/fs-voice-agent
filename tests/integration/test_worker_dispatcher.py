@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 
 import aiohttp
@@ -14,6 +15,7 @@ from earshot_client import EarshotClient
 from fsva.clock import RealClock
 from fsva.dispatcher.server import KEY_HEADER, Dispatcher
 from fsva.replies.base import Message
+from fsva.testing import logged_reasons
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import fake_providers
 from fsva.worker.worker import Worker, WorkerConfig
@@ -143,6 +145,25 @@ async def test_s14_hangup_while_placing_reservation_expires(
     assert w.admit("call-a", first["token"]) is None  # an expired token is refused
     assert (await _post(calls, {"call_uuid": "call-b", "agent": "support"}))[0] == 200
     task.cancel()
+
+
+async def test_call_flood_gets_503_and_a_no_capacity_reason_when_no_worker_has_room(
+    dispatcher_server: tuple[Dispatcher, TestServer], caplog: pytest.LogCaptureFixture
+) -> None:
+    _, server = dispatcher_server
+    calls = str(server.make_url("/v1/calls"))
+    with caplog.at_level(logging.INFO):
+        assert (await _post(calls, {"call_uuid": "flood-1", "agent": "support"}))[
+            0
+        ] == 503  # no worker at all
+        _, _, task = await _worker_with_control(server, "w1", capacity=1)
+        assert (await _post(calls, {"call_uuid": "flood-2", "agent": "support"}))[0] == 200
+        assert (await _post(calls, {"call_uuid": "flood-3", "agent": "support"}))[0] == 503  # full
+    task.cancel()
+    assert logged_reasons(caplog) == [
+        {"call_uuid": "flood-1", "reason": "NO_CAPACITY", "agent": "support"},
+        {"call_uuid": "flood-3", "reason": "NO_CAPACITY", "agent": "support"},
+    ]
 
 
 async def test_s15_first_worker_silent_second_takes_call(

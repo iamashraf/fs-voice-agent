@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import time
 from typing import Any
@@ -14,6 +15,15 @@ LOGGER = "fsva"
 def log_event(logger: logging.Logger, event: str, **fields: Any) -> None:
     line = json.dumps({"event": event, **fields}, default=str, separators=(",", ":"))
     logger.info(line, extra={"fsva_event": event, "fsva_fields": fields})  # extra: read by metrics.events
+
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_DIGITS = re.compile(r"\d(?:[\s().-]{0,2}\d){6,}")  # 7+ digits, so phone numbers and long ids
+
+
+def redact(text: str) -> str:
+    """Mask emails and digit runs in a transcript before it is logged. Spoken-out digits ("five five five") pass."""
+    return _DIGITS.sub("[number]", _EMAIL.sub("[email]", text))
 
 
 class _JsonLine(logging.Formatter):

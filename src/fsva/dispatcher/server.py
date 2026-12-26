@@ -20,6 +20,7 @@ from fsva.clock import Clock, RealClock
 from fsva.dispatcher.registry import Registry, Reservation, WorkerInfo
 from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
+from fsva.reasons import Reason, log_reason
 
 KEY_HEADER = "X-Fsva-Key"
 PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
@@ -92,6 +93,7 @@ class Dispatcher:
         r = await self.place(call_uuid, agent, exclude)
         if r is None:
             log_event(self._log, "no_capacity", call_uuid=call_uuid, agent=agent)
+            log_reason(self._log, Reason.NO_CAPACITY, call_uuid=call_uuid, agent=agent)
             return web.Response(
                 status=503,
                 text="busy no_worker\n" if text else '{"error":"no_worker"}',

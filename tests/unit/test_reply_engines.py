@@ -127,6 +127,20 @@ async def test_plain_engine_speaks_fallback_when_every_round_calls_tools() -> No
     assert text.strip()
 
 
+async def test_transfer_with_no_spoken_text_says_the_fixed_line_and_skips_the_second_model_call() -> None:
+    clock = FakeClock()
+    call: list[LlmEvent] = [ToolCallRequest("t1", "transfer_to_person", {"reason": "asked"})]
+    llm = FakeLlm(clock, [call])
+    engine = PlainReplyEngine(llm, support, clock=clock, call_id="c1")
+    req = ReplyRequest(2, [Message("user", "Can I speak to a person please?")], {})
+    events = await _collect(engine, req, clock)
+    spoken = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert spoken == support.transfer_line
+    assert "?" not in spoken and len(spoken) < 60  # one short sentence, no question back to the caller
+    assert CallAction("transfer", "fsva_to_support") in events
+    assert len(llm.calls) == 1
+
+
 async def test_plain_engine_drops_tool_call_with_unspoken_argument() -> None:
     clock = FakeClock()
     bad: list[LlmEvent] = [ToolCallRequest("t1", "account_status", {"username": "john"})]

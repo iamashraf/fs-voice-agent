@@ -21,6 +21,7 @@ from fsva.agents.definition import Agent
 from fsva.clock import Clock, RealClock
 from fsva.metrics.events import WorkerMetrics
 from fsva.metrics.log import LOGGER, log_event
+from fsva.reasons import Reason, log_reason
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
 from fsva.transport.earshot import EarshotCall
@@ -143,7 +144,9 @@ class Worker:
         live = LiveCall(uuid, token, call, session)
         self.calls[uuid] = live
         live.task = asyncio.create_task(self._run(live))
-        log_event(self._log, "call_started", call_uuid=uuid, agent=agent.name)
+        log_event(
+            self._log, "call_started", call_uuid=uuid, agent=agent.name, prompt_version=agent.prompt_version
+        )
         return live
 
     async def _run(self, live: LiveCall) -> None:
@@ -175,6 +178,7 @@ class Worker:
             waited += 0.2
         for live in list(self.calls.values()):
             log_event(self._log, "drain_transfer", call_uuid=live.uuid)
+            log_reason(self._log, Reason.DRAIN_TRANSFER, call_uuid=live.uuid)
             await live.call.transfer(self.config.fallback)
 
     # --- HTTP -----------------------------------------------------------------------------
