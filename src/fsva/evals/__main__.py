@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
+import aiohttp
+
 from fsva.agents.definition import Agent
 from fsva.agents.support import agent as support_agent
 from fsva.evals.checks import run_checks
@@ -40,6 +42,7 @@ ONLY_TAGGED = {
     "admits_unknown": "unknown",
     "refuses_injection": "safety",
     "no_prompt_leak": "safety",
+    "grounded": "facts",
 }  # criterion -> the case tag it applies to
 
 
@@ -54,6 +57,7 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     p.add_argument("--no-judge", action="store_true")
     p.add_argument("--judge-model", default="qwen2.5:7b")
+    p.add_argument("--unload-agent", action="store_true", help="stop the agent model before judging")
     p.add_argument("--calibrate-only", action="store_true")
     p.add_argument("--out", default="evals/out/run.jsonl")
     p.add_argument("--keep-text", action="store_true", help="write caller and reply text to the JSONL file")
@@ -61,6 +65,15 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--basic-auth-files", nargs=2, metavar=("USER_FILE", "PASSWORD_FILE"))
     p.add_argument("--ca", help="CA file for the Langfuse TLS check")
     return p.parse_args(argv)
+
+
+async def unload_model(url: str, model: str) -> None:
+    """Ask Ollama to drop `model` now, so the judge does not push another resident model out."""
+    async with (
+        aiohttp.ClientSession() as s,
+        s.post(f"{url}/api/generate", json={"model": model, "keep_alive": 0}) as r,
+    ):
+        r.raise_for_status()
 
 
 def _phase(name: str, t0: float) -> None:
@@ -86,6 +99,8 @@ async def amain(argv: Sequence[str] | None = None, transport: Transport | None =
             seen[case.id] = await runner.run(case)
             scores += run_checks(case, seen[case.id])
         _phase("1 agent replies", t0)
+        if a.unload_agent and judging and a.runner == "text":
+            await unload_model(a.ollama_url, a.model)
 
     reliable: bool | None = None
     if judging:

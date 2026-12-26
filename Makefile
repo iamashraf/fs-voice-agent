@@ -20,11 +20,11 @@ eval-offline:
 
 # Live: needs Ollama with llama3.1:8b and qwen2.5:7b. Not part of verify.
 eval:
-	$(UV) run python -m fsva.evals --runner text --model llama3.1:8b --judge-model qwen2.5:7b
+	$(UV) run python -m fsva.evals --runner text --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent
 
 # Live safety cases (spoken attacks, emergency): same needs as eval. Not part of verify.
 eval-safety:
-	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b
+	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent
 
 verify-live:
 	$(UV) run python tools/verify_live.py
