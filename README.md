@@ -10,6 +10,7 @@ A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earsho
 
 **Barge-in** keeps only the heard text · **Turn-taking** keeps a mid-sentence pause as one turn · **Failover** to a fallback extension · **Handoff** after the line has played · **Swappable** STT, LLM, TTS and reply engine
 
+[![CI](https://github.com/iamashraf/fs-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/iamashraf/fs-voice-agent/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 
@@ -119,7 +120,7 @@ Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whispe
 
 - The clone-and-run checks use fake providers. They prove the audio path, barge-in and failover, not speech quality.
 - Calls with real local models ran on macOS with podman only. Linux, plain Docker and a GUI softphone are untested.
-- A CI workflow exists but has not run on GitHub yet. All results come from local runs.
+- CI runs on GitHub for every push that touches code: lint, types, tests, and `make verify-live` against the compose stack with fake providers. The real-model numbers come from local runs only.
 - SIP is unauthenticated on localhost. Do not expose it as is: see [docs/real-call.md](docs/real-call.md#beyond-localhost).
 - The browser softphone (`ws://127.0.0.1:5066`) has no Origin check. While the stack runs, any web page in your browser may start calls.
 - Kamailio is a test front, not an SBC. It does no authentication and supports host callers only.
