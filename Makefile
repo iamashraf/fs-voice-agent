@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify verify-live check-real up down env demo demo-down eval eval-offline eval-safety
+.PHONY: verify size verify-live check-real up down env demo demo-down eval eval-offline eval-safety
 UV ?= uv
 
 verify:
@@ -10,8 +10,13 @@ verify:
 	$(UV) run ruff check .
 	$(UV) run ruff format --check .
 	$(UV) run mypy
+	$(MAKE) size
 	$(UV) run python -m pytest -q
 	$(MAKE) eval-offline
+
+# Module cap of 500 lines (one named waiver); see CONTRIBUTING.md.
+size:
+	$(UV) run python tools/check_size.py
 
 # Framework check with a rule-based test double: no server, no model. Not a model evaluation.
 eval-offline:

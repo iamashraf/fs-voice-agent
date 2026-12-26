@@ -16,7 +16,7 @@ A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earsho
 
 ![Three recorded scenes: a 7-turn call, safety cases (injection, emergency, abuse then transfer) and a transfer with a barge-in. Transcript on the left, latency per turn on the right](docs/demo.gif)
 
-| 343 tests | 20 of 20 live checks | 7-turn real call | 1.3 s median | about 3 s fallback |
+| 352 tests | 20 of 20 live checks | 7-turn real call | 1.3 s median | about 3 s fallback |
 |---|---|---|---|---|
 | `make verify` | `make verify-live`, fake providers | llama3.1:8b, Whisper base.en, Kokoro | speech end to first audio, warm turns | to a person when the worker dies |
 
@@ -51,7 +51,7 @@ Needs [uv](https://docs.astral.sh/uv/) and podman or docker with compose. No API
 
 ```sh
 git clone https://github.com/iamashraf/fs-voice-agent && cd fs-voice-agent
-make verify        # lint, types, 343 tests, no containers
+make verify        # lint, types, 352 tests, no containers
 make verify-live   # builds the stack, places real SIP calls, prints PASS or FAIL, tears down
 ```
 
@@ -70,6 +70,8 @@ PASS  fallback, worker killed mid-call: fallback tone heard
 
 Fake providers (scripted text, a tone for speech) run by default. For local models set `COMPOSE_PROFILES=real`: see [docs/real-call.md](docs/real-call.md).
 
+Contributing and the code size limits: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## What you can do
 
 | Scenario | Command | What was observed |
@@ -79,7 +81,7 @@ Fake providers (scripted text, a tone for speech) run by default. For local mode
 | Interrupt the agent | speak over the agent on any call; `make verify-live` checks it | Playout stops in about 0.3 s (294 and 297 ms in two fake-provider calls, measured by the test caller). The history keeps the heard part marked `[interrupted]` |
 | Lose the worker | `make verify-live` | Stopped or killed worker: the caller hears a fallback tone and FreeSWITCH ends the call. About 3 s after a kill |
 | Hand off to a person | ask for a person on a call | `transfer_to_person` ran in a separate real call. The call ended as `transferred` |
-| Test with no keys | `make verify` | 343 tests pass. No containers, no network |
+| Test with no keys | `make verify` | 352 tests pass. No containers, no network |
 | Put Kamailio in front | `COMPOSE_PROFILES=fake,kamailio podman compose up -d --build` | `make verify-live` builds this profile too and runs one call through it |
 
 ## How it works
@@ -110,7 +112,7 @@ Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Check | Result |
 |---|---|
-| `make verify` | 343 tests pass, `ruff` and `mypy --strict` clean |
+| `make verify` | 352 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 20 of 20 checks pass on fake providers |
 | Real SIP calls | A 7-turn call, 14 single-question calls (facts, an unknown question, an injection, abuse, an emergency, a transfer, a barge-in) and 5 safety re-runs on 2026-12-26, all through Kamailio. A hangup on goodbye |
 | Speech end to first audio | Median 1.3 s, max 2.7 s over 7 turns of one call. 14 single-question calls: 1.0 to 2.4 s, median 1.5 s. An earlier build measured 2.04 s with a shorter prompt |

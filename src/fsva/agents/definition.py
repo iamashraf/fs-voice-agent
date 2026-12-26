@@ -71,7 +71,7 @@ FALLBACK_LINE_DEFAULT = "Sorry, I did not catch that. Could you say it again?"
 
 
 class Agent:
-    def __init__(
+    def __init__(  # noqa: PLR0913  agent config: every field is an optional keyword
         self,
         name: str,
         instructions: str,

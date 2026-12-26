@@ -42,8 +42,16 @@ target-version = "py312"
 extend-exclude = [".ref", "models"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF", "C901", "PLR0912", "PLR0913", "PLR0915"]
 ignore = ["E501"]  # the formatter owns line length; long strings and comments stay
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 50
+max-branches = 12
 
 [tool.mypy]
 strict = true

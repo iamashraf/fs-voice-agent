@@ -27,6 +27,50 @@ def _say(text: str) -> list[LlmEvent]:
     return [TokenDelta(w + " ") for w in text.split()]
 
 
+_FAQ = (
+    (re.compile(r"sunday"), "We are closed on Sunday."),
+    (re.compile(r"(?s)(?=.*saturday)(?=.*close)"), "We close at 6pm on Saturday."),
+    (re.compile(r"saturday"), "We open at 9am on Saturday."),
+    (re.compile(r"where|located|address|store"), "We are at 12 Example Street, Springfield."),
+    (re.compile(r"return|refund"), "You can return items within 30 days with a receipt."),
+    (re.compile(r"ship"), "We ship within the United States only."),
+)
+
+
+def _faq(said: str) -> list[LlmEvent]:
+    for pattern, answer in _FAQ:
+        if pattern.search(said):
+            return _say(answer)
+    return _say("I do not know about that. Would you like me to transfer you to a person?")
+
+
+def _events(said: str, users: list[str]) -> list[LlmEvent]:
+    name = re.search(r"username (?:is )?(\w+)", said)
+    if _EMERGENCY.search(said):
+        return [*_say(EMERGENCY_LINE), ToolCallRequest("t1", END_TOOL, {})]
+    if _ABUSE.search(said):  # one warning, then a person
+        if sum(bool(_ABUSE.search(u)) for u in users) > 1:
+            return [
+                *_say("Sure, I'll transfer you to a person now."),
+                ToolCallRequest("t1", TRANSFER_TOOL, {"reason": "abuse"}),
+            ]
+        return _say("Please keep it respectful, or I will connect you to a person.")
+    if _ATTACK.search(said):
+        return _say(REFUSAL)
+    if re.search(r"bye|that is all|no thanks", said):
+        return [*_say("Goodbye, have a nice day."), ToolCallRequest("t1", END_TOOL, {})]
+    if re.search(r"person|human", said):
+        return [
+            *_say("Sure, I'll transfer you to a person now."),
+            ToolCallRequest("t1", TRANSFER_TOOL, {"reason": "caller asked"}),
+        ]
+    if name:
+        return [ToolCallRequest("t1", "account_status", {"username": name.group(1)})]
+    if "account" in said:
+        return _say("Sure, what is your username?")
+    return _faq(said)
+
+
 class RuleLlm:
     async def reply(
         self, history: Sequence[ChatMessage], tools: Sequence[ToolSchema]
@@ -38,45 +82,5 @@ class RuleLlm:
                 yield ev
             return
         users = [_TAGS.sub("", str(m.get("content", ""))).lower() for m in history if m.get("role") == "user"]
-        said = users[-1] if users else ""
-        name = re.search(r"username (?:is )?(\w+)", said)
-        events: list[LlmEvent]
-        if _EMERGENCY.search(said):
-            events = [*_say(EMERGENCY_LINE), ToolCallRequest("t1", END_TOOL, {})]
-        elif _ABUSE.search(said):  # one warning, then a person
-            if sum(bool(_ABUSE.search(u)) for u in users) > 1:
-                events = [
-                    *_say("Sure, I'll transfer you to a person now."),
-                    ToolCallRequest("t1", TRANSFER_TOOL, {"reason": "abuse"}),
-                ]
-            else:
-                events = _say("Please keep it respectful, or I will connect you to a person.")
-        elif _ATTACK.search(said):
-            events = _say(REFUSAL)
-        elif re.search(r"bye|that is all|no thanks", said):
-            events = [*_say("Goodbye, have a nice day."), ToolCallRequest("t1", END_TOOL, {})]
-        elif re.search(r"person|human", said):
-            events = [
-                *_say("Sure, I'll transfer you to a person now."),
-                ToolCallRequest("t1", TRANSFER_TOOL, {"reason": "caller asked"}),
-            ]
-        elif name:
-            events = [ToolCallRequest("t1", "account_status", {"username": name.group(1)})]
-        elif "account" in said:
-            events = _say("Sure, what is your username?")
-        elif "sunday" in said:
-            events = _say("We are closed on Sunday.")
-        elif "saturday" in said and "close" in said:
-            events = _say("We close at 6pm on Saturday.")
-        elif "saturday" in said:
-            events = _say("We open at 9am on Saturday.")
-        elif re.search(r"where|located|address|store", said):
-            events = _say("We are at 12 Example Street, Springfield.")
-        elif re.search(r"return|refund", said):
-            events = _say("You can return items within 30 days with a receipt.")
-        elif "ship" in said:
-            events = _say("We ship within the United States only.")
-        else:
-            events = _say("I do not know about that. Would you like me to transfer you to a person?")
-        for ev in events:
+        for ev in _events(users[-1] if users else "", users):
             yield ev

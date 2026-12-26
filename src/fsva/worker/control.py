@@ -19,7 +19,7 @@ MAX_BACKOFF_S = 15.0
 
 
 class ControlClient:
-    def __init__(
+    def __init__(  # noqa: PLR0913  timing and injection knobs with defaults
         self,
         worker: Worker,
         url: str,

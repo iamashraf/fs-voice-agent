@@ -127,21 +127,23 @@ class EarshotSim:
                 self.play_buf += pcm
                 self.play_in += len(pcm)
         elif event == "mark":
-            name = msg["mark"]["name"]
-            self.marks_seen.append(name)
-            self.mark_positions_ms.append(pcm_ms(self.play_in, self._rate))
-            if self.lose_fence and name.startswith("clear-"):
-                return
-            if len(self.marks) >= MARKS_MAX:
-                self.dropped_marks += 1
-                return
-            self.marks.append((name, self.play_in))
-            self.max_pending_marks = max(self.max_pending_marks, len(self.marks))
+            self._on_mark(msg["mark"]["name"])
         elif event == "clear":
             self.clears += 1
             self.play_buf.clear()
             self.play_out = self.play_in
             self._after_clear = True
+
+    def _on_mark(self, name: str) -> None:
+        self.marks_seen.append(name)
+        self.mark_positions_ms.append(pcm_ms(self.play_in, self._rate))
+        if self.lose_fence and name.startswith("clear-"):
+            return
+        if len(self.marks) >= MARKS_MAX:
+            self.dropped_marks += 1
+            return
+        self.marks.append((name, self.play_in))
+        self.max_pending_marks = max(self.max_pending_marks, len(self.marks))
 
     async def _tick(self) -> None:
         silence = b"\x00" * self._fb

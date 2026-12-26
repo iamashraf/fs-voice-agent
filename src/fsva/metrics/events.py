@@ -77,12 +77,7 @@ class WorkerMetrics(logging.Handler):
         f: dict[str, Any] = record.fsva_fields  # type: ignore[attr-defined]
         cid = str(f.get("call_id") or f.get("call_uuid") or "")
         if event == "turn":
-            if f.get("outcome") in TURN_OUTCOMES:
-                self.turns.inc(outcome=f["outcome"])
-            for s in STAGES:
-                ms = f.get(f"{s}_ms")
-                if isinstance(ms, int | float):
-                    self.stage.observe(max(ms, 0) / 1000, stage=s)
+            self._turn(f)
         elif event == "interruption":
             self.interruptions.inc()
         elif event in PROVIDER_EVENTS:
@@ -99,6 +94,14 @@ class WorkerMetrics(logging.Handler):
         elif event == "call_finished":
             self._finish(str(f.get("reason")), self._flags.pop(cid, set()))
             self.dropped.inc(max(int(f.get("dropped_frames") or 0), 0))
+
+    def _turn(self, f: dict[str, Any]) -> None:
+        if f.get("outcome") in TURN_OUTCOMES:
+            self.turns.inc(outcome=f["outcome"])
+        for s in STAGES:
+            ms = f.get(f"{s}_ms")
+            if isinstance(ms, int | float):
+                self.stage.observe(max(ms, 0) / 1000, stage=s)
 
     def _finish(self, reason: str, flags: set[str]) -> None:
         moved = "transfer" in flags and reason in ("hangup", "transferred")

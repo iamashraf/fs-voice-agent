@@ -134,6 +134,19 @@ async def bench(model: str, reps: int, instructions: str | None) -> tuple[list[s
     return row, misses
 
 
+async def _say_and_tools(engine: PlainReplyEngine, request: ReplyRequest) -> tuple[str, list[str]]:
+    said, tools = "", []
+    try:
+        async for ev in engine.reply(request):
+            if isinstance(ev, TextDelta):
+                said += ev.text
+            elif isinstance(ev, ToolStarted):
+                tools.append(ev.name)
+    except (TimeoutError, aiohttp.ClientError):
+        tools.append("TIMEOUT")
+    return said, tools
+
+
 async def multiturn(model: str, reps: int, instructions: str | None) -> None:
     llm = OllamaLlm(model, base_url=URL, timeout_s=45)
     a = agent
@@ -148,15 +161,7 @@ async def multiturn(model: str, reps: int, instructions: str | None) -> None:
         spurious = 0
         for text, want, any_of, none_of in SCRIPT:
             history.append(Message("user", text))
-            said, tools = "", []
-            try:
-                async for ev in engine.reply(ReplyRequest(rep + 1, list(history))):
-                    if isinstance(ev, TextDelta):
-                        said += ev.text
-                    elif isinstance(ev, ToolStarted):
-                        tools.append(ev.name)
-            except (TimeoutError, aiohttp.ClientError):
-                tools.append("TIMEOUT")
+            said, tools = await _say_and_tools(engine, ReplyRequest(rep + 1, list(history)))
             low = said.lower()
             if said.strip():
                 history.append(Message("assistant", said.strip()))

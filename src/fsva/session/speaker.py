@@ -24,7 +24,7 @@ from fsva.session.events import (
 
 
 class ReplyProducer:
-    def __init__(
+    def __init__(  # noqa: PLR0913  keyword-only wiring of one collaborator set
         self,
         *,
         engine: ReplyEngine,

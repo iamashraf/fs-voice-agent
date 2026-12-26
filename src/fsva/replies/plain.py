@@ -76,7 +76,7 @@ class _Pass:
 
 
 class PlainReplyEngine:
-    def __init__(
+    def __init__(  # noqa: PLR0913  engine wiring with defaults
         self,
         llm: LanguageModel,
         agent: Agent,

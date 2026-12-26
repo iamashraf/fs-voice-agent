@@ -57,7 +57,7 @@ def make_engine(
     return LangGraphReplyEngine(agent.engine, llm, agent, clock=clock, call_id=call_id)
 
 
-def build_session(
+def build_session(  # noqa: PLR0913  composition root: it wires every collaborator
     agent: Agent,
     audio: CallAudio,
     control: CallControl,

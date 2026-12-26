@@ -92,7 +92,7 @@ class SessionSettings:
 
 
 class Session:
-    def __init__(
+    def __init__(  # noqa: PLR0913  one actor owns every collaborator; a parameter object would only rename them
         self,
         *,
         agent: Agent,
@@ -190,7 +190,7 @@ class Session:
         async for ev in self.audio.events():
             self._inbox.put(ev)
 
-    async def _handle(self, ev: object) -> None:
+    async def _handle(self, ev: object) -> None:  # noqa: C901  single-actor state machine: one dispatch over the event types
         if isinstance(ev, AudioIn):
             await self._on_audio(ev)
         elif isinstance(ev, Played):
@@ -603,7 +603,7 @@ class Session:
         if not self._lost and self.state is State.LISTENING:
             self._timers.set("no_answer", self.s.no_answer_s)
 
-    async def _on_timer(self, name: str) -> None:
+    async def _on_timer(self, name: str) -> None:  # noqa: C901  single-actor state machine: one branch per timer name
         if name == "no_answer" and self.state is State.LISTENING and not self._user_open:
             self._no_answer_tries += 1
             if self._no_answer_tries <= self.s.no_answer_tries:
