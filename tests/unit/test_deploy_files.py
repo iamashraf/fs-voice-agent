@@ -100,3 +100,35 @@ def test_init_env_leaves_no_partial_env_when_it_dies(tmp_path: Path) -> None:
     )
     assert p.returncode != 0
     assert not (tmp_path / ".env").exists()
+
+
+def _service(name: str) -> str:
+    return COMPOSE.split(f"\n  {name}:\n", 1)[1].split("\n\n", 1)[0]
+
+
+def test_no_service_gets_secrets_through_env_file() -> None:
+    assert "env_file" not in re.sub(r"#.*", "", COMPOSE)
+    fs = _service("freeswitch")
+    assert "FSVA_WORKER_TOKEN: ${FSVA_WORKER_TOKEN" in fs  # direct mode needs it, nobody else does
+    for name in ("dispatcher", "worker", "worker-real", "models-init", "kamailio", "caller"):
+        assert "FSVA_WORKER_TOKEN" not in _service(name), name
+
+
+def test_freeswitch_lists_only_the_env_vars_it_reads() -> None:
+    env = set(re.findall(r"^      (FSVA_\w+):", _service("freeswitch"), re.M))
+    assert env == {
+        "FSVA_DISPATCHER_URL",
+        "FSVA_DISPATCHER_KEY",
+        "FSVA_ESL_PASSWORD",
+        "FSVA_EXT_IP",
+        "FSVA_WORKER_TOKEN",
+        "FSVA_WORKER_URL",
+    }
+    assert set(re.findall(r"\$\{(FSVA_\w+)", XML)) <= env | {"FSVA_BIND_IP"}
+
+
+def test_hardening_anchor_is_merged_and_worker_real_restarts_a_bounded_number_of_times() -> None:
+    for name in ("freeswitch", "dispatcher", "worker", "worker-real", "kamailio"):
+        assert "<<: *hardening" in _service(name), name
+    assert "restart: on-failure:5" in _service("worker-real")
+    assert COMPOSE.count("&http-health") == 1 and COMPOSE.count("*http-health") == 1

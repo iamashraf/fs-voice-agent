@@ -11,9 +11,11 @@ import asyncio
 import logging
 import os
 import signal
+import socket
 
 from aiohttp import web
 
+from fsva.agents import load_agent
 from fsva.clock import RealClock
 from fsva.metrics.log import setup_logging
 from fsva.session.session import SessionSettings
@@ -26,6 +28,22 @@ def _agents(env: dict[str, str]) -> tuple[str, ...]:
     return tuple(a.strip() for a in env.get("FSVA_AGENTS", "support").split(",") if a.strip()) or ("support",)
 
 
+def _config(env: dict[str, str], static_token: str | None) -> WorkerConfig:
+    agents = _agents(env)
+    for name in agents:
+        try:
+            load_agent(name)
+        except Exception as e:
+            raise SystemExit(f"FSVA_AGENTS: cannot load agent {name!r}: {e}") from e
+    return WorkerConfig(
+        worker_id=env.get("FSVA_WORKER_ID") or socket.gethostname(),  # not "w1": replicas must differ
+        public_url=env.get("FSVA_PUBLIC_URL", "ws://host.containers.internal:8765/earshot"),
+        capacity=int(env.get("FSVA_CAPACITY", "8")),
+        agents=agents,
+        static_token=static_token,
+    )
+
+
 async def _serve(env: dict[str, str]) -> None:
     log = logging.getLogger("fsva.worker")
     transcripts = env.get("FSVA_LOG_TRANSCRIPTS") == "1"
@@ -35,13 +53,7 @@ async def _serve(env: dict[str, str]) -> None:
     token = env.get("FSVA_WORKER_TOKEN") or None
     if not dispatcher and not token:
         raise SystemExit("set FSVA_DISPATCHER_URL (+FSVA_DISPATCHER_KEY) or FSVA_WORKER_TOKEN")
-    config = WorkerConfig(
-        worker_id=env.get("FSVA_WORKER_ID", "w1"),
-        public_url=env.get("FSVA_PUBLIC_URL", "ws://host.containers.internal:8765/earshot"),
-        capacity=int(env.get("FSVA_CAPACITY", "8")),
-        agents=_agents(env),
-        static_token=None if dispatcher else token,
-    )
+    config = _config(env, None if dispatcher else token)
     fake = env.get("FSVA_PROVIDERS") == "fake"
     if fake:
         log.warning("providers FAKE: scripted STT and LLM, tone TTS. No models are used.")

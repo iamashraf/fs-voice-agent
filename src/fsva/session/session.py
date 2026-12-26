@@ -240,6 +240,7 @@ class Session:
         self._gens: dict[str, int] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._end: EndReason | None = None
+        self._fallback_tried = False
         self._closing_reason = EndReason.HANGUP
 
     @property
@@ -547,7 +548,10 @@ class Session:
         )
         await self._cancel_reply(save_heard=True)
         fallback = CallAction("transfer", self.agent.fallback)
-        if ev.stage == "tts" or r.fixed:
+        if (r.fixed and r.action is not None and r.action.kind == "hangup") or self._fallback_tried:
+            await self._act(CallAction("hangup"))  # goodbye or second fallback failed: stop trying, hang up
+        elif ev.stage == "tts" or r.fixed:
+            self._fallback_tried = True
             await self._act(fallback)  # TTS down: transfer without speaking
         else:
             self._speak_fixed(self.s.apology, fallback, forced=True)
@@ -854,8 +858,17 @@ class Session:
     def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         t = asyncio.create_task(coro)
         self._tasks.add(t)
-        t.add_done_callback(self._tasks.discard)
+        t.add_done_callback(self._task_done)
         return t
+
+    def _task_done(self, t: asyncio.Task[Any]) -> None:
+        self._tasks.discard(t)
+        if t.cancelled() or (exc := t.exception()) is None:
+            return
+        self._log.error("session task failed call_id=%s", self.call_id, exc_info=exc)
+        if self._end is None:
+            self._end = EndReason.ERROR
+            self._inbox.put(_Timer("task_failed", -1))  # wakes the loop; the stale timer is ignored
 
     def _log_turn(self, r: _Reply, outcome: str) -> None:
         base = r.marks.get("speech_end")

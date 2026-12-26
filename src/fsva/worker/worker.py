@@ -8,7 +8,6 @@ kept 9 s and the same token is accepted again while the session is alive.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from fsva.agents import load_agent
 from fsva.agents.definition import Agent
 from fsva.clock import Clock, RealClock
+from fsva.dispatcher.auth import same_secret as _same
 from fsva.metrics.events import WorkerMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
@@ -68,10 +68,6 @@ class _AioSocket:
 
     async def close(self) -> None:
         await self._ws.close()
-
-
-def _same(a: str, b: str) -> bool:
-    return hmac.compare_digest(a.encode(), b.encode())
 
 
 class Worker:
@@ -131,8 +127,9 @@ class Worker:
         self._expire()
         r = self.reservations.get(uuid)
         if r is not None and _same(r.token, token):
+            agent = load_agent(r.agent)  # a bad agent leaves the reservation for the dispatcher's expiry
             del self.reservations[uuid]
-            return self._start(uuid, token, load_agent(r.agent))
+            return self._start(uuid, token, agent)
         st = self.config.static_token
         if st and _same(st, token) and not self.draining and self.free > 0:
             return self._start(uuid, token, load_agent(self.config.agents[0]))
@@ -144,6 +141,7 @@ class Worker:
         live = LiveCall(uuid, token, call, session)
         self.calls[uuid] = live
         live.task = asyncio.create_task(self._run(live))
+        live.task.add_done_callback(self._task_done)
         log_event(
             self._log, "call_started", call_uuid=uuid, agent=agent.name, prompt_version=agent.prompt_version
         )
@@ -154,8 +152,8 @@ class Worker:
         try:
             reason = (await live.session.run()).value
         finally:
-            await live.call.close()
             self.calls.pop(live.uuid, None)
+            await live.call.close()
             s = live.session
             summary = {
                 "turns": len([m for m in s.history if m.role == "user"]),
@@ -166,6 +164,10 @@ class Worker:
             log_event(self._log, "call_finished", call_uuid=live.uuid, reason=reason, **summary)
             if self.on_call_ended is not None:
                 await self.on_call_ended(live.uuid, reason, summary)
+
+    def _task_done(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            self._log.error("call task failed", exc_info=exc)
 
     async def drain(self) -> None:
         """SIGTERM: take no new calls, wait up to drain_s, then hand the rest to the fallback."""
@@ -179,7 +181,10 @@ class Worker:
         for live in list(self.calls.values()):
             log_event(self._log, "drain_transfer", call_uuid=live.uuid)
             log_reason(self._log, Reason.DRAIN_TRANSFER, call_uuid=live.uuid)
-            await live.call.transfer(self.config.fallback)
+            try:
+                await live.call.transfer(self.config.fallback)
+            except Exception as e:
+                log_event(self._log, "drain_transfer_failed", call_uuid=live.uuid, error=repr(e))
 
     # --- HTTP -----------------------------------------------------------------------------
     def app(self) -> web.Application:
@@ -215,8 +220,8 @@ class Worker:
         await ws.prepare(request)
         sock = _AioSocket(ws)
         self._sockets.add(ws)
-        await live.call.attach(sock)
         try:
+            await live.call.attach(sock)
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     live.call.on_text(msg.data)

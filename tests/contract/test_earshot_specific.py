@@ -157,17 +157,31 @@ async def test_transfer_success_on_result_or_stop_and_bounded_wait() -> None:
     await clock.advance(0.1)
     assert json.loads(sim.commands[0])["to"] == "fsva_to_support"
     assert [e for e in events if isinstance(e, CallEnded)] == [CallEnded(EndReason.TRANSFERRED)]
-    # a module that never answers: transfer still returns after 2 s
-    clock2, call2, sim2, _ = await _setup()
-    sim2.respond_commands = False
-    task = asyncio.create_task(call2.transfer("fsva_to_support"))
-    await clock2.advance(1.9)
+    await call.close()
+    sim.stop()
+
+
+async def test_transfer_with_no_answer_raises_after_2s_but_hangup_does_not() -> None:
+    clock, call, sim, _ = await _setup()
+    sim.respond_commands = False
+    task = asyncio.create_task(call.transfer("fsva_to_support"))
+    await clock.advance(1.9)
     assert not task.done()
-    await clock2.advance(0.2)
-    assert task.done()
-    for c, s in ((call, sim), (call2, sim2)):
-        await c.close()
-        s.stop()
+    await clock.advance(0.2)
+    with pytest.raises(RuntimeError, match="transfer refused"):
+        task.result()
+    hang = asyncio.create_task(call.hangup())
+    await clock.advance(2.1)
+    assert hang.result() is None
+    await call.close()
+    sim.stop()
+
+
+async def test_transfer_without_a_socket_raises_and_hangup_does_not() -> None:
+    call = EarshotCall(CallInfo("c", 8000, {}), FakeClock())
+    with pytest.raises(RuntimeError, match="transfer refused"):
+        await call.transfer("fsva_to_support")
+    await call.hangup()
 
 
 async def test_refused_transfer_raises_and_the_call_goes_on() -> None:

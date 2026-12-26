@@ -7,7 +7,6 @@ slot with a fresh 32-byte token, and answers with the worker URL and token, or 5
 from __future__ import annotations
 
 import asyncio
-import hmac
 import json
 import logging
 import re
@@ -17,12 +16,13 @@ from typing import Any, Literal
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from fsva.clock import Clock, RealClock
+from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER  # re-export: old import path
+from fsva.dispatcher.auth import same_secret
 from fsva.dispatcher.registry import Registry, Reservation, WorkerInfo
 from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
 
-KEY_HEADER = "X-Fsva-Key"
 PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
 RESERVE_TIMEOUT_S = 0.3  # two tries must fit inside mod_curl's 1 s timeout
 _UUID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -64,7 +64,7 @@ class Dispatcher:
             await ws.close(code=WSCloseCode.GOING_AWAY, message=b"dispatcher shutdown")
 
     def _authorized(self, request: web.Request) -> bool:
-        return hmac.compare_digest(request.headers.get(KEY_HEADER, ""), self._key)
+        return same_secret(request.headers.get(KEY_HEADER, ""), self._key)
 
     async def _metrics(self, request: web.Request) -> web.Response:
         self.registry.expire()  # expiry is lazy; count it now

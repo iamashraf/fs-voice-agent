@@ -76,7 +76,6 @@ class WorkerMetrics(logging.Handler):
             return
         f: dict[str, Any] = record.fsva_fields  # type: ignore[attr-defined]
         cid = str(f.get("call_id") or f.get("call_uuid") or "")
-        flags = self._flags.setdefault(cid, set())
         if event == "turn":
             if f.get("outcome") in TURN_OUTCOMES:
                 self.turns.inc(outcome=f["outcome"])
@@ -89,15 +88,16 @@ class WorkerMetrics(logging.Handler):
         elif event in PROVIDER_EVENTS:
             self.errors.inc(provider=PROVIDER_EVENTS[event])
         elif event in ("reply_failed", "drain_transfer"):
-            flags.add("fallback")
+            self._flags.setdefault(cid, set()).add("fallback")
         elif event == "call_action" and f.get("kind") == "transfer":
-            flags.add("transfer")
-        elif event == "call_action_failed" and "transfer" in flags:
-            flags.discard("transfer")
+            self._flags.setdefault(cid, set()).add("transfer")
+        elif event == "call_action_failed" and "transfer" in self._flags.get(cid, ()):
+            self._flags[cid].discard("transfer")
             self.transfers.inc(result="refused")
-        elif event == "call_finished":
+        elif event == "reservation_expired":
             self._flags.pop(cid, None)
-            self._finish(str(f.get("reason")), flags)
+        elif event == "call_finished":
+            self._finish(str(f.get("reason")), self._flags.pop(cid, set()))
             self.dropped.inc(max(int(f.get("dropped_frames") or 0), 0))
 
     def _finish(self, reason: str, flags: set[str]) -> None:

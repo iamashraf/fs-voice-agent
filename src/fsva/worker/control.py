@@ -5,22 +5,38 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
 
-from fsva.dispatcher.server import KEY_HEADER
+from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER
 from fsva.metrics.log import LOGGER, log_event
 from fsva.worker.worker import Worker
 
+MAX_BACKOFF_S = 15.0
+
 
 class ControlClient:
-    def __init__(self, worker: Worker, url: str, key: str, heartbeat_s: float = 2.0, retry_s: float = 1.0):
+    def __init__(
+        self,
+        worker: Worker,
+        url: str,
+        key: str,
+        heartbeat_s: float = 2.0,
+        retry_s: float = 1.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
+    ):
         self._worker = worker
         self._url = url
         self._key = key
         self._hb = heartbeat_s
         self._retry = retry_s
+        self._sleep = sleep
+        self._jitter = jitter
+        self._fails = 0
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._log = logging.getLogger(LOGGER + ".control")
         worker.on_call_ended = self.call_ended
@@ -33,26 +49,33 @@ class ControlClient:
             try:
                 async with (
                     aiohttp.ClientSession() as http,
-                    http.ws_connect(self._url, headers={KEY_HEADER: self._key}) as ws,
+                    http.ws_connect(self._url, headers={KEY_HEADER: self._key}, heartbeat=self._hb) as ws,
                 ):
                     self._ws = ws
                     await self._send(self._register_msg())
                     if self._worker.draining:
                         await self._send({"type": "draining"})
                     self.registered.set()
+                    self._fails = 0
                     hb = asyncio.create_task(self._heartbeat())
                     try:
                         async for msg in ws:
                             if msg.type != aiohttp.WSMsgType.TEXT:
                                 break
-                            await self._on_message(json.loads(msg.data))
+                            try:
+                                data = json.loads(msg.data)
+                            except ValueError:
+                                continue
+                            await self._on_message(data)
                     finally:
                         hb.cancel()
             except (aiohttp.ClientError, OSError, ValueError, KeyError, TypeError) as e:
                 log_event(self._log, "control_down", error=repr(e))
             self._ws = None
             self.registered.clear()
-            await asyncio.sleep(self._retry)
+            delay = min(MAX_BACKOFF_S, self._retry * 2 ** min(self._fails, 10))
+            self._fails += 1
+            await self._sleep(delay * (0.5 + self._jitter() / 2))
 
     def _register_msg(self) -> dict[str, Any]:
         c = self._worker.config
@@ -72,11 +95,12 @@ class ControlClient:
             )
             await asyncio.sleep(self._hb)
 
-    async def _on_message(self, data: dict[str, Any]) -> None:
-        if data.get("type") != "reserve":
+    async def _on_message(self, data: Any) -> None:
+        if not isinstance(data, dict) or data.get("type") != "reserve":
             return
-        reason = self._worker.reserve(str(data["call_uuid"]), str(data["agent"]), str(data["token"]))
-        reply: dict[str, Any] = {"req_id": data.get("req_id"), "call_uuid": data["call_uuid"]}
+        want = [data.get(k) for k in ("call_uuid", "agent", "token")]
+        reason = "malformed" if None in want else self._worker.reserve(*map(str, want))
+        reply: dict[str, Any] = {"req_id": data.get("req_id"), "call_uuid": data.get("call_uuid")}
         reply.update({"type": "reserved"} if reason is None else {"type": "refused", "reason": reason})
         await self._send(reply)
 

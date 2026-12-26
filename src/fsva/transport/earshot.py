@@ -262,10 +262,10 @@ class EarshotCall:
         await self._command({"type": "command", "action": "hangup"})
 
     async def _command(self, body: dict[str, Any]) -> bool:
-        """False only when the module answers ok:false. A stop, a timeout (2 s) or a send error is True."""
+        """True when the module answers ok:true or the call stops. False for ok:false, no socket, a send error or no answer in 2 s."""
         if self._ended or self._ws is None:
             log_event(self._log, "command_not_sent", call_id=self._info.call_id, action=body["action"])
-            return True
+            return False
         self._cmds += 1
         cid = f"c{self._cmds}"
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -279,7 +279,7 @@ class EarshotCall:
             log_event(self._log, "command_failed", call_id=self._info.call_id, error=repr(e))
         finally:
             self._waiters.pop(cid, None)
-        return True
+        return False
 
     async def close(self) -> None:
         """Worker is done with this call. Closing the socket makes the module reconnect and give up."""

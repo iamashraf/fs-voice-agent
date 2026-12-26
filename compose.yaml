@@ -26,9 +26,7 @@ services:
       context: ./freeswitch
       dockerfile: Containerfile
     image: fsva-freeswitch:1.11.4
-    restart: unless-stopped
-    init: true
-    read_only: true
+    <<: *hardening
     # Every path FreeSWITCH writes. mode=1777 because tmpfs uid= is not portable across engines.
     tmpfs:
       - /tmp:mode=1777
@@ -39,15 +37,17 @@ services:
       - /usr/local/freeswitch/run:mode=1777
       - /usr/local/freeswitch/storage:mode=1777
       - /usr/local/freeswitch/certs:mode=1777  # FreeSWITCH makes a new self-signed DTLS cert here each start (browser calls)
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    logging: *logging
     mem_limit: 1g
     pids_limit: 1024  # counts threads; FreeSWITCH runs several per call
     # No cpus limit: CFS throttling delays RTP packets and makes audio jitter.
-    env_file: .env
+    # Only what freeswitch.xml and the Lua scripts read; an empty value falls back to the default in freeswitch.xml.
     environment:
       FSVA_DISPATCHER_URL: http://dispatcher:8780
+      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:-}
+      FSVA_ESL_PASSWORD: ${FSVA_ESL_PASSWORD:-}
+      FSVA_EXT_IP: ${FSVA_EXT_IP:-}
+      FSVA_WORKER_TOKEN: ${FSVA_WORKER_TOKEN:-}  # direct (no dispatcher) mode only
+      FSVA_WORKER_URL: ${FSVA_WORKER_URL:-}
     ports:
       - "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp"
       # SIP over WebSocket, for the browser page web/index.html (make demo)
@@ -78,7 +78,7 @@ services:
     environment:
       FSVA_DISPATCHER_HOST: 0.0.0.0
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
-    healthcheck: &http-health
+    healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8780/healthz', timeout=2)"]
       interval: 5s
       timeout: 3s
@@ -100,7 +100,7 @@ services:
       FSVA_DISPATCHER_URL: ws://dispatcher:8780/v1/workers
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
       FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}
-    healthcheck:
+    healthcheck: &http-health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
       interval: 5s
       timeout: 3s
@@ -114,6 +114,7 @@ services:
   worker-real:
     <<: *hardening
     profiles: ["real"]
+    restart: on-failure:5  # a missing model file fails fast; do not retry it forever
     build:
       <<: *app-build
       args:
@@ -138,9 +139,7 @@ services:
       - models:/models:ro
       - hf-cache:/home/fsva/hf
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
-      interval: 5s
-      timeout: 3s
+      <<: *http-health
       retries: 24
       start_period: 20s
     depends_on:

@@ -142,3 +142,22 @@ def test_log_event_payload_is_unchanged(caplog: object) -> None:
     log.propagate = False
     log_event(log, "turn", a=1)
     assert json.loads(records[0].getMessage()) == {"event": "turn", "a": 1}
+
+
+def test_events_without_a_finished_call_leave_no_per_call_state() -> None:
+    m, log = _metrics()
+    for i in range(1000):
+        log_event(log, "socket_refused", call_uuid=f"c{i}")
+        log_event(log, "reservation_expired", call_uuid=f"r{i}")
+        log_event(log, "call_action_failed", call_id=f"a{i}", error="x")
+    assert m._flags == {}
+
+
+def test_flags_are_dropped_when_the_call_finishes_or_the_reservation_expires() -> None:
+    m, log = _metrics()
+    log_event(log, "reply_failed", call_id="c1", turn_id=1, stage="llm", error="x")
+    log_event(log, "reply_failed", call_id="c2", turn_id=1, stage="llm", error="x")
+    assert set(m._flags) == {"c1", "c2"}
+    log_event(log, "call_finished", call_uuid="c1", reason="hangup", dropped_frames=0)
+    log_event(log, "reservation_expired", call_uuid="c2")
+    assert m._flags == {}
