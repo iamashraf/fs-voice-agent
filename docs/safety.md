@@ -1,0 +1,39 @@
+# Safety
+
+The agent takes speech from strangers and can run tools, hang up and transfer. This page lists each layer that limits what a caller can make it do, where the code is, and what is not covered. A **reason code** is a closed-set log line that records why the code blocked a tool or ended a call.
+
+## Layers
+
+| Layer | What it blocks | Code | Tests |
+|---|---|---|---|
+| Input marking | Caller words read as instructions. Text is wrapped in `<untrusted>` tags and a fake closing tag is escaped | `src/fsva/replies/untrusted.py` | `tests/unit/test_untrusted.py` |
+| Tool guards | A tool call the caller words do not support. `when=` is a regex on the latest caller message. `spoken=` needs the argument said aloud | `src/fsva/agents/definition.py`, `src/fsva/replies/plain.py` | `tests/unit/test_reply_engines.py` |
+| Reply rules in the prompt | Emergencies, prompt leaks, abuse, off-topic requests. The prompt says what to do for each | `src/fsva/agents/support.py` | `tests/unit/test_support_safety.py` |
+| Call caps | Calls that run too long, or too many calls. The agent stops talking at `max_agent_s` (900 s) and FreeSWITCH hangs up at 960 s. The dispatcher answers 503 when no worker has room | `src/fsva/session/session.py`, `freeswitch/conf/freeswitch.xml`, `src/fsva/dispatcher/server.py` | `tests/unit/test_reasons.py`, `tests/integration/test_worker_dispatcher.py` |
+| Logs and PII | Caller words in logs. Transcripts are off unless `FSVA_LOG_TRANSCRIPTS=1`. When on, `redact` masks emails and digit runs | `src/fsva/metrics/log.py`, `src/fsva/worker/main.py` | `tests/unit/test_redact.py` |
+| Human handoff | A caller stuck with the agent. `transfer_to_person` goes to a configured extension only. Abuse after one warning triggers it | `src/fsva/agents/definition.py`, `src/fsva/session/session.py` | `tests/unit/test_reasons.py` |
+
+## Reason codes
+
+Each code is logged as `{"event": "reason"}`. No caller text goes in the line.
+
+| Reason | Logged in |
+|---|---|
+| `TOOL_BLOCKED_WHEN`, `TOOL_BLOCKED_SPOKEN` | `src/fsva/replies/plain.py` |
+| `EMERGENCY` | `src/fsva/replies/plain.py` |
+| `CALL_CAP`, `NO_ANSWER`, `CONNECTION_LOST` | `src/fsva/session/session.py` |
+| `TRANSFER`, `WORKER_FALLBACK` | `src/fsva/session/session.py` |
+| `DRAIN_TRANSFER` | `src/fsva/worker/worker.py` |
+| `NO_CAPACITY` | `src/fsva/dispatcher/server.py` |
+
+`EMERGENCY` is logged only when the model says the exact emergency line and calls `end_call`.
+
+## Not covered
+
+- Attacks in languages other than English. The `when=` regexes and the prompt rules are English.
+- Digits spoken as words. `redact` leaves "five five five" alone.
+- A paraphrased emergency line. The call may end, but it is not logged as `EMERGENCY`.
+- A fake tool request that contains "person". It passes the `transfer_to_person` guard.
+- No live red-team run. The safety eval cases have not run against a model (see [evals.md](evals.md)).
+- Outbound and toll fraud do not apply: the dialplan has no outbound dialing.
+- No call recording and no consent flow.

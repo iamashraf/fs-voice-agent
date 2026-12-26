@@ -11,7 +11,7 @@ A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earsho
 
 ![Recorded 8-turn call: the caller asks about opening hours, the agent answers, and a latency table fills in per turn](docs/demo.gif)
 
-| 149 tests | 20 of 20 live checks | 8-turn real call | 2.04 s median | about 3 s fallback |
+| 259 tests | 20 of 20 live checks | 8-turn real call | 2.04 s median | about 3 s fallback |
 |---|---|---|---|---|
 | `make verify` | `make verify-live`, fake providers | llama3.1:8b, Whisper base.en, Kokoro | speech end to first audio, warm turns | to a person when the worker dies |
 
@@ -44,7 +44,7 @@ Needs [uv](https://docs.astral.sh/uv/) and podman or docker with compose. No API
 
 ```sh
 git clone https://github.com/iamashraf/fs-voice-agent && cd fs-voice-agent
-make verify        # lint, types, 149 tests, no containers
+make verify        # lint, types, 259 tests, no containers
 make verify-live   # builds the stack, places real SIP calls, prints PASS or FAIL, tears down
 ```
 
@@ -72,7 +72,7 @@ Fake providers (scripted text, a tone for speech) run by default. For local mode
 | Interrupt the agent | speak over the agent on any call; `make verify-live` checks it | Playout stops in about 0.3 s (294 and 297 ms in two fake-provider calls, measured by the test caller). The history keeps the heard part marked `[interrupted]` |
 | Lose the worker | `make verify-live` | Stopped or killed worker: the caller hears a fallback tone and FreeSWITCH ends the call. About 3 s after a kill |
 | Hand off to a person | ask for a person on a call | `transfer_to_person` ran in a separate real call. The call ended as `transferred` |
-| Test with no keys | `make verify` | 149 tests pass. No containers, no network |
+| Test with no keys | `make verify` | 259 tests pass. No containers, no network |
 | Put Kamailio in front | `COMPOSE_PROFILES=fake,kamailio podman compose up -d --build` | `make verify-live` builds this profile too and runs one call through it |
 
 ## How it works
@@ -101,7 +101,7 @@ Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Check | Result |
 |---|---|
-| `make verify` | 149 tests pass, `ruff` and `mypy --strict` clean |
+| `make verify` | 259 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 20 of 20 checks pass on fake providers |
 | Real SIP calls | Two 8-turn calls with every fact right, a transfer call and a barge-in call. A hangup on goodbye |
 | Speech end to first audio | Median 2.04 s over 7 warm turns in each of two calls (max 2.50 s). First turn 1.68 to 2.36 s |
@@ -122,6 +122,14 @@ Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whispe
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
 - A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute cap staying cancelled after a transfer is not tested.
+
+## Safety and evals
+
+- Caller speech is wrapped in `<untrusted>` tags. `end_call` and `transfer_to_person` need a matching caller phrase (`when=`). `account_status` needs a username the caller said (`spoken=`).
+- Reason codes in the logs say why a tool was blocked or a call ended. Transcripts are off by default and redacted when on.
+- Eval cases score facts, tools and safety with rule checks and a `qwen2.5:7b` judge that must quote the instructions.
+- `make eval-offline` runs in `make verify` and tests the framework only. `make eval` and `make eval-safety` need Ollama and have not run yet.
+- Details: [docs/safety.md](docs/safety.md), [docs/evals.md](docs/evals.md).
 
 ## Future work
 
