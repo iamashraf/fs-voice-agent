@@ -11,17 +11,20 @@ and the worker. Kamailio and FreeSWITCH lines have no epoch field, so their cloc
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from fsva.otlp import basic_auth, ssl_context
+from fsva.otlp import hash_id as _id
 
 HOPS = ("kamailio", "freeswitch", "dispatcher", "worker")
 _PREFIX = re.compile(r"^(\d{4}-\d\d-\d\dT\S+)\s+")  # added by podman logs -t
@@ -111,10 +114,6 @@ def render(events: list[Event]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _id(seed: str, n: int) -> str:
-    return hashlib.sha256(seed.encode()).hexdigest()[:n]
-
-
 def _span(
     trace_id: str, name: str, start: float, end: float, parent: str | None, attrs: dict[str, Any]
 ) -> dict[str, Any]:
@@ -132,16 +131,69 @@ def _span(
     return s
 
 
+_SAFE_FIELDS = {
+    "turn_id", "outcome", "fixed", "reason", "turns", "interruptions", "dropped_frames", "gap_frames",
+    "worker_id", "agent", "since_agent_ms", "caller_dbfs", "name", "ok", "prompt_version", "tool",
+}  # fmt: skip
+
+
+def _safe(fields: dict[str, Any]) -> dict[str, Any]:
+    """Only ids, outcomes and timings leave the machine. Caller text, numbers and addresses never do."""
+    return {k: v for k, v in fields.items() if k in _SAFE_FIELDS or k.endswith("_ms")}
+
+
+def _name(e: Event) -> str:
+    if e.what == "reason":
+        f = dict(e.fields)
+        return " ".join(["reason", str(f.get("reason")), *([str(f["tool"])] if "tool" in f else [])])
+    # The Kamailio line holds the dialled URI and the caller IP. A Call-ID can end in the caller's host.
+    if e.hop == "kamailio":
+        return "INVITE"
+    return re.sub(r"sip_call_id=\S+", "sip_call_id", e.what)
+
+
+def _io(inp: Any, out: Any) -> dict[str, str]:
+    """Langfuse shows these as the span's Input and Output. Ids, outcomes and timings only."""
+    return {
+        "langfuse.observation.input": json.dumps(inp, separators=(",", ":")),
+        "langfuse.observation.output": json.dumps(out, separators=(",", ":")),
+    }
+
+
 def to_otlp(events: list[Event], service: str = "fs-voice-agent") -> dict[str, Any]:
     uuid = next((e.uuid for e in events if e.uuid), "")
     cid = next((e.cid for e in events if e.cid), "")
     tid = _id(uuid or cid, 32)
-    root = _span(tid, "call", events[0].ts, events[-1].ts, None, {"call.uuid": uuid, "sip.call_id": cid})
+    root = _span(
+        tid,
+        "call",
+        events[0].ts,
+        events[-1].ts,
+        None,
+        {
+            "call.uuid": uuid,
+            "sip.call_id": cid.split("@")[0],
+            "langfuse.session.id": uuid,
+            "langfuse.trace.name": "call",
+            **_io(
+                {"call.uuid": uuid, "sip.call_id": cid.split("@")[0]},
+                _safe(next((dict(e.fields) for e in reversed(events) if e.what == "call_finished"), {}))
+                or "ended",
+            ),
+        },
+    )
     spans = [root]
     for hop in HOPS:
         hop_events = [e for e in events if e.hop == hop]
         if hop_events:
-            attrs = {"events": "; ".join(e.what for e in hop_events)}
+            names = [_name(e) for e in hop_events]
+            merged = _safe({k: v for e in hop_events for k, v in e.fields})
+            attrs = {"events": "; ".join(names), **_io(names, merged or names[-1])}
+            reasons = [str(dict(e.fields).get("reason")) for e in hop_events if e.what == "reason"]
+            if reasons:
+                attrs["reasons"] = ", ".join(reasons)
+            if "prompt_version" in merged:
+                attrs["prompt_version"] = merged["prompt_version"]
             spans.append(_span(tid, hop, hop_events[0].ts, hop_events[-1].ts, root["spanId"], attrs))
     committed = {dict(e.fields).get("turn_id"): e.ts for e in events if e.what == "turn_committed"}
     for e in events:
@@ -154,7 +206,7 @@ def to_otlp(events: list[Event], service: str = "fs-voice-agent") -> dict[str, A
                     committed.get(f.get("turn_id"), e.ts),
                     e.ts,
                     root["spanId"],
-                    f,
+                    {**_safe(f), **_io({"turn_id": f.get("turn_id")}, _safe(f))},
                 )
             )
     resource = {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]}
@@ -178,26 +230,42 @@ def _collect(logs_dir: str | None) -> dict[str, str]:
     return logs
 
 
-def _post(endpoint: str, doc: dict[str, Any]) -> None:
+def _post(endpoint: str, doc: dict[str, Any], auth: str | None = None) -> None:
     headers = {"Content-Type": "application/json"}
     for pair in filter(None, os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(",")):
         k, _, v = pair.partition("=")
         headers[k.strip()] = v.strip()
+    if auth:
+        headers["Authorization"] = auth
     req = urllib.request.Request(endpoint.rstrip("/") + "/v1/traces", json.dumps(doc).encode(), headers)
-    with urllib.request.urlopen(req, timeout=10) as r:
-        print(f"posted trace: HTTP {r.status}")
+    ctx = ssl_context(os.environ) if endpoint.startswith("https") else None
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
+            print(f"posted trace: HTTP {r.status}")
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"trace not accepted: HTTP {e.code} {e.read(200).decode(errors='replace')}") from e
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("id", help="SIP Call-ID or call uuid")
     p.add_argument("--logs", help="directory with kamailio.log, freeswitch.log, dispatcher.log, worker.log")
-    p.add_argument("--otlp", help="OTLP/HTTP base URL; also reads OTEL_EXPORTER_OTLP_HEADERS")
+    p.add_argument(
+        "--otlp",
+        help="OTLP/HTTP base URL; also reads OTEL_EXPORTER_OTLP_HEADERS and, for https, OTEL_EXPORTER_OTLP_CERTIFICATE",
+    )
+    p.add_argument(
+        "--basic-auth-files",
+        nargs=2,
+        metavar=("USER_FILE", "PASSWORD_FILE"),
+        help="files holding the Basic auth user and password",
+    )
     a = p.parse_args()
     events = trace(_collect(a.logs), a.id)
     sys.stdout.write(render(events))
     if events and a.otlp:
-        _post(a.otlp, to_otlp(events))
+        auth = basic_auth(*a.basic_auth_files) if a.basic_auth_files else None
+        _post(a.otlp, to_otlp(events), auth)
     return 0 if events else 1
 
 

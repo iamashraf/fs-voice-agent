@@ -1,8 +1,15 @@
 """tools/trace_call.py joins Kamailio, FreeSWITCH, dispatcher and worker logs for one call."""
 
+import base64
 import importlib.util
+import json
+import shutil
+import ssl
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("trace_call", ROOT / "tools" / "trace_call.py")
@@ -64,6 +71,84 @@ def test_kamailio_log_read_late_still_sorts_before_the_placement_it_caused() -> 
     )  # podman stamps the line a few ms after Kamailio wrote it
     events = tc.trace({**LOGS, "kamailio": late}, CID)
     assert [e.hop for e in events][:2] == ["kamailio", "freeswitch"]
+
+
+def test_exported_spans_hold_ids_and_timings_only() -> None:
+    leaky = WORKER + (
+        f'{{"ts":1798220166.0,"level":"info","event":"turn","call_id":"{UUID}","turn_id":4,'
+        '"outcome":"completed","text":"call me on 5551234","transcript":"my card is 4111","audio_heard_ms":820}\n'
+    )
+    doc = tc.to_otlp(tc.trace({**LOGS, "worker": leaky}, UUID))
+    text = json.dumps(doc)
+    for secret in ("5551234", "4111", "172.29.77.250", "127.0.0.1", "5000@"):
+        assert secret not in text, secret
+    turn4 = next(s for s in doc["resourceSpans"][0]["scopeSpans"][0]["spans"] if s["name"] == "turn 4")
+    keys = {a["key"] for a in turn4["attributes"]}
+    assert {"outcome", "audio_heard_ms"} <= keys and not keys & {"text", "transcript"}
+
+
+def test_basic_auth_is_built_from_files_and_strips_the_newline(tmp_path: Path) -> None:
+    (tmp_path / "u").write_text("pk-test\n")
+    (tmp_path / "p").write_text("sk-test\n")
+    assert (
+        tc.basic_auth(tmp_path / "u", tmp_path / "p")
+        == "Basic " + base64.b64encode(b"pk-test:sk-test").decode()
+    )
+
+
+def test_tls_always_verifies_and_reads_the_ca_file_from_the_environment(tmp_path: Path) -> None:
+    default = tc.ssl_context({})
+    assert default.verify_mode == ssl.CERT_REQUIRED and default.check_hostname
+    with pytest.raises(FileNotFoundError):
+        tc.ssl_context({"OTEL_EXPORTER_OTLP_CERTIFICATE": str(tmp_path / "missing.crt")})
+    if shutil.which("openssl"):
+        crt = tmp_path / "ca.crt"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(tmp_path / "k"),
+             "-out", str(crt), "-days", "1", "-subj", "/CN=test"],
+            check=True, capture_output=True,
+        )  # fmt: skip
+        ctx = tc.ssl_context({"OTEL_EXPORTER_OTLP_CERTIFICATE": str(crt)})
+        assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+
+def test_root_span_carries_the_langfuse_session_id() -> None:
+    doc = tc.to_otlp(tc.trace(LOGS, UUID))
+    root = next(s for s in doc["resourceSpans"][0]["scopeSpans"][0]["spans"] if s["name"] == "call")
+    attrs = {a["key"]: a["value"]["stringValue"] for a in root["attributes"]}
+    assert attrs["langfuse.session.id"] == UUID
+
+
+def test_every_span_has_langfuse_input_and_output_so_the_preview_is_not_empty() -> None:
+    spans = tc.to_otlp(tc.trace(LOGS, UUID))["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    for s in spans:
+        attrs = {a["key"]: a["value"]["stringValue"] for a in s["attributes"]}
+        assert attrs.get("langfuse.observation.input"), s["name"]
+        assert attrs.get("langfuse.observation.output"), s["name"]
+        assert "undefined" not in attrs["langfuse.observation.output"]
+    turn3 = next(s for s in spans if s["name"] == "turn 3")
+    out = {a["key"]: a["value"]["stringValue"] for a in turn3["attributes"]}["langfuse.observation.output"]
+    assert json.loads(out)["outcome"] == "completed"
+
+
+REASONS = f'{{"ts":1798220151.1,"level":"info","event":"reason","call_uuid":"{UUID}","reason":"NO_CAPACITY","agent":"support"}}\n'
+WORKER_REASONS = (
+    f'{{"ts":1798220164.0,"level":"info","event":"reason","call_id":"{UUID}","reason":"TOOL_BLOCKED_WHEN",'
+    '"tool":"end_call","text":"my card is 4111"}\n'
+)
+
+
+def test_reasons_show_in_the_timeline_and_in_the_hop_spans() -> None:
+    logs = {**LOGS, "dispatcher": DISP + REASONS, "worker": WORKER + WORKER_REASONS}
+    events = tc.trace(logs, UUID)
+    text = tc.render(events)
+    assert "reason=NO_CAPACITY" in text and "reason=TOOL_BLOCKED_WHEN tool=end_call" in text
+    spans = tc.to_otlp(events)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    hop = {s["name"]: {a["key"]: a["value"]["stringValue"] for a in s["attributes"]} for s in spans}
+    assert hop["worker"]["reasons"] == "TOOL_BLOCKED_WHEN" and hop["dispatcher"]["reasons"] == "NO_CAPACITY"
+    assert "reason TOOL_BLOCKED_WHEN end_call" in hop["worker"]["events"]
+    assert json.loads(hop["worker"]["langfuse.observation.output"])["tool"] == "end_call"
+    assert "4111" not in json.dumps(spans)  # caller text never leaves, even from a reason line
 
 
 def test_unknown_call_is_empty() -> None:
