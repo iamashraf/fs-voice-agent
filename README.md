@@ -36,7 +36,9 @@ agent   [2145 ms] You can return an item within 30 days with a receipt.
 
 ![One call traced across Kamailio, FreeSWITCH, the dispatcher and the worker](docs/trace.gif)
 
-Every hop logs the same call. Kamailio logs the SIP Call-ID, FreeSWITCH logs the Call-ID with its call uuid, and the dispatcher and worker log the uuid. `tools/trace_call.py <call-id or uuid>` reads the four container logs and prints this timeline. It can also post the call as one OTLP trace.
+Every hop logs the same call. Kamailio logs the SIP Call-ID, FreeSWITCH logs the Call-ID with its call uuid, and the dispatcher and worker log the uuid. `tools/trace_call.py <call-id or uuid>` reads the four container logs and prints this timeline. It can also post the call as one OTLP trace. The GIF below shows that trace in Langfuse: one span per hop and one per turn, with timings and event names only.
+
+![The call as a Langfuse trace: the trace list, the span tree, one turn's timings and the Kamailio span](docs/trace-langfuse.gif)
 
 ## Quick start
 
