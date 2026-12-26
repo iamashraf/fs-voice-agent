@@ -1,11 +1,12 @@
 # fs-voice-agent
 
+> [!NOTE]
+> **Prototype, not production.** This is a bare-minimum version of the pattern. It runs on local models on one laptop with no GPU, so a reply takes about 1.5 to 3 seconds. Hosted speech and language models would be faster. It has no load test, SIP and the softphone are unauthenticated, and the evals are a small sample. See [Known limits](#known-limits).
+
 A prototype for running a voice AI agent with FreeSWITCH. It can run on local models, handles interruptions and hands the caller to a person.
 
 A caller dials in. FreeSWITCH answers and keeps control of the call. [mod_earshot](https://github.com/wiringai/mod_earshot) streams the audio over one WebSocket to a Python worker, which listens, replies and can be interrupted. This repo writes the session, turn-taking, interruption and call placement itself.
 
-> [!NOTE]
-> **Prototype, not production.** This is a bare-minimum version of the pattern. It runs on local models on one laptop with no GPU, so a reply takes about 1.5 to 3 seconds. Hosted speech and language models would be faster. It has no load test, SIP and the softphone are unauthenticated, and the evals are a small sample. See [Known limits](#known-limits).
 
 **Barge-in** keeps only the heard text · **Turn-taking** keeps a mid-sentence pause as one turn · **Failover** to a fallback extension · **Handoff** after the line has played · **Swappable** STT, LLM, TTS and reply engine
 
