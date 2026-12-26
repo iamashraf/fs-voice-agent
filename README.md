@@ -84,6 +84,8 @@ Fake providers (scripted text, a tone for speech) run by default. For local mode
 
 ## How it works
 
+Sequence diagrams of the main paths are in [docs/flows.md](docs/flows.md).
+
 ![Component diagram: caller, FreeSWITCH with mod_earshot, the worker, and the dispatcher](docs/architecture.png)
 
 1. FreeSWITCH answers. The dialplan asks the dispatcher for a worker (`POST /v1/calls`) and gets a URL and a one-call token.
