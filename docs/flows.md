@@ -1,6 +1,32 @@
 # Execution flows
 
-Three sequence diagrams of the code paths that matter most. Each one follows the code, not the ideal design, and names the real files and messages.
+Diagrams of the code paths that matter most. Each one follows the code, not the ideal design, and names the real files and messages.
+
+- [Components](#components)
+- [Session states](#session-states)
+- [Place a call](#place-a-call), [One turn](#one-turn), [Barge-in](#barge-in)
+- [Control socket](#control-socket)
+- [Safety path](#safety-path)
+- [Transfer and teardown](#transfer-and-teardown)
+
+## Components
+
+The worker is a set of parts behind small Protocols. The orange boxes are the extension points: swap the transport, the reply engine, or any speech, language or voice-activity provider without touching the session.
+
+![Worker components and extension points](flows/components.svg)
+
+- Provider implementations (fake and local) are named inside their Protocol boxes, not drawn as separate nodes.
+- The arrows from `Session` to `Vad`, `SpeechTracker` and `EndOfTurn` show the call order. `Session` calls each one in turn.
+
+## Session states
+
+One actor task owns the call state. Timers and the audio and text events it receives move it between five states.
+
+![Session state machine](flows/state-machine.svg)
+
+- The call starts in SPEAKING, because the greeting plays first.
+- Hangup, connection loss and the 900 s cap can end the call from any state. Each is drawn from one state only.
+- Connection loss is a flag in the code, not a state. The session waits 9 s for the socket to return.
 
 ## Place a call
 
@@ -28,4 +54,34 @@ The session clears the audio as soon as the caller has spoken long enough. It ca
 
 - `audio.clear()` runs before the reply task is cancelled.
 - FreeSWITCH does not return a heard position on clear. `EarshotCall` estimates it from the last echoed mark.
-- The `ack_wait` and `long_barge` timers are not drawn.
+- The `ack_wait` and `long_barge` timers are not drawn. [Session states](#session-states) shows them.
+
+## Control socket
+
+Each worker keeps one WebSocket to the dispatcher. It registers, sends a heartbeat every 2 s, and answers reserve requests. After a drop it reconnects with a jittered backoff from 1 s to 15 s and registers again with its running calls.
+
+![Control socket: register, heartbeat, reserve, call end, drain, reconnect](flows/control-socket.svg)
+
+- A worker that is silent for 6 s counts as unhealthy.
+- The dispatcher skips draining workers and picks the one with the most free slots. A reservation expires after 5 s.
+- The 503 to fallback path and `fsva_on_error.lua` are not drawn. See [Transfer and teardown](#transfer-and-teardown).
+
+## Safety path
+
+The checks one reply passes through in `PlainReplyEngine`. Emergency and abuse lines are fixed and never call the model. Tool calls the model writes as text are held, parsed and checked before anything is spoken.
+
+![Safety path of one reply](flows/safety-path.svg)
+
+- Native tool calls from the model reach the same guard. That edge is not drawn.
+- `MODEL_TEXT_TOOL_CALL` is a string logged by `plain.py`. It is not in the `Reason` enum.
+- The transfer reason is logged by the session when the transfer action runs.
+
+## Transfer and teardown
+
+How a call ends: a transfer to a person, a hangup, a failure with the fallback line, a time cap, or a lost connection.
+
+![Transfer and teardown](flows/transfer-teardown.svg)
+
+- The goodbye and apology lines are forced: the caller cannot barge in. The line before a tool-driven transfer is not forced.
+- Direct mode (`fsva_direct.lua`, extension 5001) uses the same handoff extension and is not drawn separately.
+- `stop, stream detached` is the module's `stop` event, which `EarshotCall` turns into `CallEnded`.
