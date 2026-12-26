@@ -44,7 +44,7 @@ no_question = true
 ## Where scores go
 
 - JSONL file (`--out`): always. Each row has the case, check, value, prompt version and trace id. Text is kept only with `--keep-text`.
-- Langfuse: only deterministic scores that carry a trace id, which means scores from real calls. Text-runner and judge scores never go.
+- Langfuse: only deterministic scores that carry a trace id: real calls, and live text runs with `--langfuse` (one trace per case, see docs/real-call.md, Tracing). Fake-runner and judge scores never go.
 
 ## Commands
 

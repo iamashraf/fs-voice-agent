@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import urllib.error
@@ -23,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fsva.otlp import basic_auth, ssl_context
+from fsva.otlp import basic_auth, langfuse_config, ssl_context
 from fsva.otlp import hash_id as _id
 
 HOPS = ("kamailio", "freeswitch", "dispatcher", "worker")
@@ -114,7 +115,7 @@ def render(events: list[Event]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _span(
+def _span(  # noqa: PLR0913  mirrors the OTLP span fields
     trace_id: str, name: str, start: float, end: float, parent: str | None, attrs: dict[str, Any]
 ) -> dict[str, Any]:
     s: dict[str, Any] = {
@@ -233,7 +234,9 @@ def _collect(logs_dir: str | None) -> dict[str, str]:
     return logs
 
 
-def _post(endpoint: str, doc: dict[str, Any], auth: str | None = None) -> None:
+def _post(
+    endpoint: str, doc: dict[str, Any], auth: str | None = None, ctx: ssl.SSLContext | None = None
+) -> None:
     headers = {"Content-Type": "application/json"}
     for pair in filter(None, os.environ.get("OTEL_EXPORTER_OTLP_HEADERS", "").split(",")):
         k, _, v = pair.partition("=")
@@ -241,7 +244,7 @@ def _post(endpoint: str, doc: dict[str, Any], auth: str | None = None) -> None:
     if auth:
         headers["Authorization"] = auth
     req = urllib.request.Request(endpoint.rstrip("/") + "/v1/traces", json.dumps(doc).encode(), headers)
-    ctx = ssl_context(os.environ) if endpoint.startswith("https") else None
+    ctx = ctx or (ssl_context(os.environ) if endpoint.startswith("https") else None)
     try:
         with urllib.request.urlopen(req, timeout=10, context=ctx) as r:
             print(f"posted trace: HTTP {r.status}")
@@ -263,12 +266,20 @@ def main() -> int:
         metavar=("USER_FILE", "PASSWORD_FILE"),
         help="files holding the Basic auth user and password",
     )
+    p.add_argument(
+        "--langfuse",
+        action="store_true",
+        help="post to Langfuse, config from FSVA_LANGFUSE_DIR and FSVA_LANGFUSE_URL",
+    )
     a = p.parse_args()
     events = trace(_collect(a.logs), a.id)
     sys.stdout.write(render(events))
-    if events and a.otlp:
-        auth = basic_auth(*a.basic_auth_files) if a.basic_auth_files else None
-        _post(a.otlp, to_otlp(events), auth)
+    cfg = langfuse_config() if a.langfuse else None
+    if a.langfuse and not cfg:
+        raise SystemExit("no Langfuse key files: see docs/real-call.md, Tracing")
+    if events and (cfg or a.otlp):
+        auth = cfg.auth if cfg else basic_auth(*a.basic_auth_files) if a.basic_auth_files else None
+        _post(cfg.otlp if cfg else a.otlp, to_otlp(events), auth, cfg.ctx if cfg else None)
     return 0 if events else 1
 
 

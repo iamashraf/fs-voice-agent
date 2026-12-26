@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify size verify-live check-real up down env demo demo-down eval eval-offline eval-safety
+.PHONY: verify size verify-live check-real up down env demo demo-down eval eval-offline eval-safety trace-last
 UV ?= uv
 
 verify:
@@ -25,11 +25,15 @@ eval-offline:
 
 # Live: needs Ollama with llama3.1:8b and qwen2.5:7b. Not part of verify.
 eval:
-	$(UV) run python -m fsva.evals --runner text --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent
+	$(UV) run python -m fsva.evals --runner text --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent --langfuse
 
 # Live safety cases (spoken attacks, emergency): same needs as eval. Not part of verify.
 eval-safety:
-	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent
+	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent --langfuse
+
+# Post one call as a Langfuse trace. CALL=<sip call id or uuid>, default the newest call in the worker log. verify-live does not run it.
+trace-last:
+	$(UV) run python tools/trace_call.py "$${CALL:-$$(podman logs fsva-worker-1 2>/dev/null | grep -o '"call_\(uuid\|id\)": *"[^"]*"' | tail -1 | cut -d'"' -f4)}" --langfuse
 
 verify-live:
 	$(UV) run python tools/verify_live.py

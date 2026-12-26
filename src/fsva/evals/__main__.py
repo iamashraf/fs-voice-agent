@@ -9,9 +9,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 
@@ -33,7 +35,8 @@ from fsva.evals.judge import (
 from fsva.evals.model import Case, Observation, Score, load_cases
 from fsva.evals.runners import TextRunner
 from fsva.evals.sinks import JsonlSink, LangfuseSink, Sink, is_judge, langfuse_context, summary
-from fsva.otlp import basic_auth
+from fsva.evals.trace import TraceSink, case_trace
+from fsva.otlp import Langfuse, basic_auth, langfuse_config, langfuse_from
 from fsva.providers.base import LanguageModel
 from fsva.providers.local import OllamaLlm
 
@@ -64,7 +67,20 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--langfuse-url")
     p.add_argument("--basic-auth-files", nargs=2, metavar=("USER_FILE", "PASSWORD_FILE"))
     p.add_argument("--ca", help="CA file for the Langfuse TLS check")
-    return p.parse_args(argv)
+    p.add_argument(
+        "--langfuse",
+        action="store_true",
+        help="trace live cases and send scores, config from FSVA_LANGFUSE_DIR and FSVA_LANGFUSE_URL; off without key files",
+    )
+    a = p.parse_args(argv)
+    a.lf = _langfuse(a)
+    return a
+
+
+def _langfuse(a: argparse.Namespace) -> Langfuse | None:
+    if a.langfuse_url and a.basic_auth_files:
+        return langfuse_from(a.langfuse_url, basic_auth(*a.basic_auth_files), langfuse_context(a.ca))
+    return langfuse_config() if a.langfuse else None
 
 
 async def unload_model(url: str, model: str, poll_s: float = 1.0, wait_s: float = 60.0) -> None:
@@ -88,8 +104,8 @@ def _phase(name: str, t0: float) -> None:
 
 async def _run_cases(
     a: argparse.Namespace, agent: Agent, cases: Sequence[Case]
-) -> tuple[list[Score], dict[str, Observation]]:
-    """Phase 1: agent replies and the deterministic checks."""
+) -> tuple[list[Score], dict[str, Observation], list[dict[str, Any]]]:
+    """Phase 1: agent replies and the deterministic checks. Live text runs also build one trace per case."""
     t0 = time.perf_counter()
     llm: LanguageModel = (
         RuleLlm() if a.runner == "fake" else OllamaLlm(a.model, base_url=a.ollama_url, timeout_s=45)
@@ -97,13 +113,22 @@ async def _run_cases(
     runner = TextRunner(llm, agent)
     scores: list[Score] = []
     seen: dict[str, Observation] = {}
+    traces: list[dict[str, Any]] = []
+    meta = {"agent": agent.name, "model": a.model, "prompt_version": agent.prompt_version}
     for case in cases:
-        seen[case.id] = await runner.run(case)
-        scores += run_checks(case, seen[case.id])
+        start = time.time()
+        obs = await runner.run(case)
+        if a.lf and a.runner == "text":  # a fake run has no trace to attach scores to
+            obs = replace(obs, call_uuid=uuid.uuid4().hex)
+        seen[case.id] = obs
+        got = run_checks(case, obs)
+        scores += got
+        if obs.call_uuid:
+            traces.append(case_trace(case, obs, got, meta, (start, time.time())))
     _phase("1 agent replies", t0)
     if a.unload_agent and not a.no_judge and a.runner == "text":
         await unload_model(a.ollama_url, a.model)
-    return scores, seen
+    return scores, seen, traces
 
 
 async def _judge_all(
@@ -136,7 +161,11 @@ async def _judge_all(
 
 
 def _sinks(
-    a: argparse.Namespace, reliable: bool | None, cases: Sequence[Case], seen: dict[str, Observation]
+    a: argparse.Namespace,
+    reliable: bool | None,
+    cases: Sequence[Case],
+    seen: dict[str, Observation],
+    traces: Sequence[dict[str, Any]] = (),
 ) -> list[Sink]:
     texts = (
         {cid: {"turns": cases_by(cases)[cid].turns, "replies": o.replies} for cid, o in seen.items()}
@@ -146,10 +175,9 @@ def _sinks(
     sinks: list[Sink] = []
     if a.out:
         sinks.append(JsonlSink(a.out, reliable, texts))
-    if a.langfuse_url and a.basic_auth_files:
-        sinks.append(
-            LangfuseSink(a.langfuse_url, basic_auth(*a.basic_auth_files), ctx=langfuse_context(a.ca))
-        )
+    if a.lf:
+        sinks += [TraceSink(a.lf, traces)] if traces else []
+        sinks.append(LangfuseSink(a.lf.url, a.lf.auth, ctx=a.lf.ctx))
     return sinks
 
 
@@ -167,15 +195,16 @@ async def amain(argv: Sequence[str] | None = None, transport: Transport | None =
     agent = AGENTS[a.agent]
     scores: list[Score] = []
     seen: dict[str, Observation] = {}
+    traces: list[dict[str, Any]] = []
     if not a.calibrate_only:
-        scores, seen = await _run_cases(a, agent, cases)
+        scores, seen, traces = await _run_cases(a, agent, cases)
     reliable: bool | None = None
     if not a.no_judge:
         judged, reliable = await _judge_all(a, agent, cases, seen, transport)
         scores += judged
     scores = [replace(s, prompt_version=agent.prompt_version) for s in scores]
     print(summary(scores))
-    for sink in _sinks(a, reliable, cases, seen):
+    for sink in _sinks(a, reliable, cases, seen, traces):
         sink.write(scores)
     return _exit_code(scores, reliable)
 

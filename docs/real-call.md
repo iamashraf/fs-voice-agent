@@ -168,6 +168,25 @@ uv run python tools/sip_call.py --target 127.0.0.1:5060 --scenario conversation
 - Kamailio puts `127.0.0.1:5060` in Record-Route. `FSVA_BIND_IP` must stay on loopback for this profile. A BYE that FreeSWITCH starts reaches the caller only when the caller can be reached from Kamailio.
 - `make verify-live` runs one call through Kamailio.
 
+## Tracing
+
+Langfuse can trace real calls, live eval cases and live checks. Tracing is off unless key files exist.
+
+| Setting | Default |
+|---|---|
+| `FSVA_LANGFUSE_DIR` | `~/.config/fs-voice-agent-langfuse`, holding `ca.crt`, `public_key`, `secret_key` |
+| `FSVA_LANGFUSE_URL` | `https://127.0.0.1:3000` |
+
+Keys are read from those files at run time. They never go in the repo, `.env`, compose or logs. TLS checks stay on and trust `ca.crt`.
+
+- In a span: ids, case ids, agent, model, prompt version, pass or fail check names, tool names and ok flags, timings.
+- Never in a span: caller or agent text, phone numbers, prompts, keys.
+
+Commands:
+
+- `make eval` and `make eval-safety` post one trace per case (`eval case <id>`, one child span per tool call) and attach the deterministic scores to it. Judge scores stay in the JSONL file. `make eval-offline` and `make verify` post nothing.
+- `make trace-last` posts the newest call from the worker log. `make trace-last CALL=<id>` posts a chosen call. `tools/trace_call.py <id> --langfuse` does the same. `make verify-live` never posts.
+
 ## Beyond localhost
 
 The defaults accept calls from this machine only. Opening the stack up lets anyone who can reach the port call extension 5000.
