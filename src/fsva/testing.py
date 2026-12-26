@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -73,7 +74,9 @@ class Rig:
 def test_agent() -> Agent:
     from fsva.agents.support import agent
 
-    return agent
+    short = copy.copy(agent)
+    short.greeting = "Hi, how can I help?"  # scenario timings assume a one second greeting
+    return short
 
 
 async def make_rig(

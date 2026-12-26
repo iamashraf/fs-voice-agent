@@ -44,3 +44,13 @@ def test_duplicate_id_is_rejected(tmp_path: Path) -> None:
 def test_missing_turns_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="turns"):
         load_cases(_write(tmp_path, '[[case]]\nid = "a"\n'))
+
+
+def test_split_defaults_to_tune_and_rejects_other_values(tmp_path: Path) -> None:
+    ok = _write(
+        tmp_path,
+        '[[case]]\nid = "a"\nturns = ["hi"]\n[[case]]\nid = "b"\nturns = ["yo"]\nsplit = "heldout"\n',
+    )
+    assert [c.split for c in load_cases(ok)] == ["tune", "heldout"]
+    with pytest.raises(ValueError, match="split"):
+        load_cases(_write(tmp_path, '[[case]]\nid = "a"\nturns = ["hi"]\nsplit = "dev"\n'))

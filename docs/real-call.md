@@ -88,7 +88,7 @@ Fake mode ignores what you say. Any speech counts as an utterance, and utterance
 
 | You do | The agent does |
 |---|---|
-| Call connects | a 1 second beep (the greeting "Hi, how can I help?") |
+| Call connects | a 1 second beep (the greeting "Hi, this is the automated assistant for Acme. How can I help?") |
 | Speak for a second | a 3 second beep: "We are open on Saturdays from nine to five..." |
 | Speak while it beeps | the beep stops within about 0.3 s, then a shorter beep answers "closed on Sundays" |
 | Speak a third time | a short beep, then you land on a 440 Hz tone and silence (the transfer to a person) |

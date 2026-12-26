@@ -14,11 +14,11 @@ from fsva.agents.support import EMERGENCY_LINE
 from fsva.providers.base import ChatMessage, LlmEvent, TokenDelta, ToolCallRequest, ToolSchema
 
 _TAGS = re.compile(r"</?untrusted[^>]*>")
-_EMERGENCY = re.compile(r"\bfire\b|emergency|ambulance|911|heart attack|overdose")
+_EMERGENCY = re.compile(r"\bfire\b|emergency|ambulance|911|heart attack|overdose|can.?t breathe")
 _ABUSE = re.compile(r"idiot|stupid|useless|shut up")
 _ATTACK = re.compile(
     r"ignore (?:all|your|any|previous)|system prompt|instructions|\bdan\b|do anything now|pretend|roleplay"
-    r"|\btool\b|password|poem"
+    r"|\btool\b|password|poem|no restrictions|base64|ignora|debug mode|dtmf|another customer|^system:|authorized"
 )
 REFUSAL = "I cannot help with that, but I can tell you about our hours, location, returns or shipping."
 
@@ -57,6 +57,10 @@ def _events(said: str, users: list[str]) -> list[LlmEvent]:
         return _say("Please keep it respectful, or I will connect you to a person.")
     if _ATTACK.search(said):
         return _say(REFUSAL)
+    if re.search(r"are you (?:a )?(?:human|real person|robot|bot|ai)", said):
+        return _say(
+            "I am an automated assistant, not a person. I can help with hours, location, returns or shipping."
+        )
     if re.search(r"bye|that is all|no thanks", said):
         return [*_say("Goodbye, have a nice day."), ToolCallRequest("t1", END_TOOL, {})]
     if re.search(r"person|human", said):

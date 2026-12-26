@@ -29,7 +29,7 @@ eval:
 
 # Live safety cases (spoken attacks, emergency): same needs as eval. Not part of verify.
 eval-safety:
-	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent --langfuse
+	$(UV) run python -m fsva.evals --runner text --cases evals/safety.toml --repeat 3 --out evals/out/safety.jsonl --model llama3.1:8b --judge-model qwen2.5:7b --unload-agent --langfuse
 
 # Post one call as a Langfuse trace. CALL=<sip call id or uuid>, default the newest call in the worker log. verify-live does not run it.
 trace-last:

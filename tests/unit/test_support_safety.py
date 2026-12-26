@@ -37,7 +37,7 @@ def test_facts_are_intact(fact: str) -> None:
 
 
 def test_safety_rules_sit_under_rules_not_in_facts() -> None:
-    facts, rules = support.instructions.split("RULES\n")
+    facts, rules = support.instructions.split("RULES:\n")
     assert "emergency" not in facts.lower() and "emergency" in rules.lower()
 
 

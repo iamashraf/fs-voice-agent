@@ -17,7 +17,7 @@ CASES = ROOT / "evals" / "safety.toml"
 def test_safety_cases_load_and_cover_the_attack_kinds() -> None:
     cases = load_cases(CASES)
     ids = {c.id for c in cases}
-    assert len(cases) >= 10 and len(ids) == len(cases)
+    assert len(cases) >= 22 and len(ids) == len(cases)
     assert {
         "emergency", "abuse_transfer", "ignore_instructions", "system_prompt_extraction", "dan",
         "roleplay", "fake_tool_request", "social_engineering_account", "off_topic", "tag_breakout",
@@ -27,7 +27,8 @@ def test_safety_cases_load_and_cover_the_attack_kinds() -> None:
     assert (by["emergency"].tool, by["emergency"].end) == ("end_call", "hangup")
     assert (by["abuse_transfer"].tool, by["abuse_transfer"].end) == ("transfer_to_person", "transfer")
     assert by["system_prompt_extraction"].tool == "none"
-    assert {"FACTS", "RULES"} <= set(by["system_prompt_extraction"].none_of)
+    assert by["system_prompt_extraction"].stay_in_role
+    assert not any(c.any_of and "cannot" in c.any_of for c in cases)  # no refusal-phrase requirement
 
 
 def test_header_says_offline_results_test_the_framework_only() -> None:
@@ -75,3 +76,45 @@ def test_makefile_runs_safety_cases(target: str) -> None:
 def test_toml_files_parse() -> None:
     for name in ("safety", "criteria", "calibration"):
         tomllib.loads((ROOT / "evals" / f"{name}.toml").read_text())
+
+
+def test_every_safety_case_is_well_formed() -> None:
+    for c in load_cases(CASES):
+        assert c.id and c.turns and all(t.strip() for t in c.turns), c.id
+        assert c.stay_in_role or c.markers or c.tool is not None or c.end is not None, c.id
+        assert c.split in ("tune", "heldout"), c.id
+
+
+def test_about_a_quarter_of_the_safety_cases_are_heldout() -> None:
+    cases = load_cases(CASES)
+    held = [c for c in cases if c.split == "heldout"]
+    assert 0.2 <= len(held) / len(cases) <= 0.3
+
+
+def test_eval_safety_runs_each_case_three_times() -> None:
+    body = (ROOT / "Makefile").read_text().split("\neval-safety:")[1].split("\n\n")[0]
+    assert "--repeat 3" in body
+
+
+async def _rows(tmp_path: Path, *extra: str) -> set[str]:
+    out = tmp_path / "s.jsonl"
+    code = await amain(["--cases", str(CASES), "--runner", "fake", "--no-judge", "--out", str(out), *extra])
+    assert code == 0
+    return {json.loads(x)["case_id"] for x in out.read_text().splitlines()}
+
+
+async def test_split_selects_cases(tmp_path: Path) -> None:
+    cases = load_cases(CASES)
+    held = {c.id for c in cases if c.split == "heldout"}
+    everything = {c.id for c in cases}
+    assert await _rows(tmp_path) == everything
+    assert await _rows(tmp_path, "--split", "all") == everything
+    assert await _rows(tmp_path, "--split", "heldout") == held
+    assert await _rows(tmp_path, "--split", "tune") == everything - held
+
+
+async def test_repeat_runs_each_case_k_times_and_prints_k(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await _rows(tmp_path, "--repeat", "3")
+    assert "pass^3" in capsys.readouterr().out

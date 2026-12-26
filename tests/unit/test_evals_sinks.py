@@ -94,3 +94,8 @@ def test_langfuse_skips_text_runner_scores_and_never_posts_judge_scores() -> Non
         ]
     )
     assert wire.sent == []
+
+
+def test_summary_shows_k_only_when_repeated() -> None:
+    s = [Score("a", "any_of", 1.0, "bool", None)]
+    assert "pass^3" in summary(s, 3) and "pass^" not in summary(s)

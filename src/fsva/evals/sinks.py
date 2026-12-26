@@ -67,13 +67,14 @@ def _cell(value: float | None, name: str) -> str:
     return "P" if value == 1.0 else "F"
 
 
-def summary(scores: Sequence[Score]) -> str:
-    """Case by check grid, then pass rate per check. P pass, F fail, - not applicable."""
+def summary(scores: Sequence[Score], k: int = 1) -> str:
+    """Case by check grid, then pass rate per check. P pass, F fail, - not applicable. k > 1: pass^k."""
     names = sorted({s.name for s in scores})
     by: dict[tuple[str, str], float] = {(s.case_id, s.name): s.value for s in scores}
     cases = list(dict.fromkeys(s.case_id for s in scores))
     width = max([len(c) for c in cases] + [4])
-    rows = [" " * width + " " + " ".join(names)]
+    rows = [f"pass^{k}: a check passes only if all {k} runs pass"] if k > 1 else []
+    rows.append(" " * width + " " + " ".join(names))
     for c in cases:
         cells = [_cell(by.get((c, n)), n) for n in names]
         rows.append(

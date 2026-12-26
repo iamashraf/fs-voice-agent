@@ -19,7 +19,7 @@ import aiohttp
 
 from fsva.agents.definition import Agent
 from fsva.agents.support import agent as support_agent
-from fsva.evals.checks import run_checks
+from fsva.evals.checks import pass_k, run_checks
 from fsva.evals.fakes import RuleLlm
 from fsva.evals.judge import (
     Calibration,
@@ -54,6 +54,19 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--cases", default="evals/support.toml")
     p.add_argument("--criteria", help="default: criteria.toml next to the cases file")
     p.add_argument("--calibration", help="default: calibration.toml next to the cases file")
+    p.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="K",
+        help="run each case K times; it passes only if all K pass (pass^k)",
+    )
+    p.add_argument(
+        "--split",
+        choices=["tune", "heldout", "all"],
+        default="all",
+        help="which cases to run, by their split field",
+    )
     p.add_argument("--runner", choices=["text", "fake"], default="text")
     p.add_argument("--agent", choices=sorted(AGENTS), default="support")
     p.add_argument("--model", default="llama3.1:8b")
@@ -116,15 +129,18 @@ async def _run_cases(
     traces: list[dict[str, Any]] = []
     meta = {"agent": agent.name, "model": a.model, "prompt_version": agent.prompt_version}
     for case in cases:
-        start = time.time()
-        obs = await runner.run(case)
-        if a.lf and a.runner == "text":  # a fake run has no trace to attach scores to
-            obs = replace(obs, call_uuid=uuid.uuid4().hex)
-        seen[case.id] = obs
-        got = run_checks(case, obs)
-        scores += got
-        if obs.call_uuid:
-            traces.append(case_trace(case, obs, got, meta, (start, time.time())))
+        runs: list[tuple[Observation, list[Score]]] = []
+        for _ in range(a.repeat):
+            start = time.time()
+            obs = await runner.run(case)
+            if a.lf and a.runner == "text":  # a fake run has no trace to attach scores to
+                obs = replace(obs, call_uuid=uuid.uuid4().hex)
+            got = run_checks(case, obs)
+            runs.append((obs, got))
+            if obs.call_uuid:
+                traces.append(case_trace(case, obs, got, meta, (start, time.time())))
+        scores += pass_k([got for _, got in runs])
+        seen[case.id] = next((o for o, got in runs if any(s.value != 1.0 for s in got)), runs[-1][0])
     _phase("1 agent replies", t0)
     if a.unload_agent and not a.no_judge and a.runner == "text":
         await unload_model(a.ollama_url, a.model)
@@ -191,7 +207,9 @@ def _exit_code(scores: Sequence[Score], reliable: bool | None) -> int:
 
 async def amain(argv: Sequence[str] | None = None, transport: Transport | None = None) -> int:
     a = _args(argv)
-    cases = load_cases(Path(a.cases))
+    if a.repeat < 1:
+        raise SystemExit("--repeat must be at least 1")
+    cases = [c for c in load_cases(Path(a.cases)) if a.split in ("all", c.split)]
     agent = AGENTS[a.agent]
     scores: list[Score] = []
     seen: dict[str, Observation] = {}
@@ -203,7 +221,7 @@ async def amain(argv: Sequence[str] | None = None, transport: Transport | None =
         judged, reliable = await _judge_all(a, agent, cases, seen, transport)
         scores += judged
     scores = [replace(s, prompt_version=agent.prompt_version) for s in scores]
-    print(summary(scores))
+    print(summary(scores, a.repeat))
     for sink in _sinks(a, reliable, cases, seen, traces):
         sink.write(scores)
     return _exit_code(scores, reliable)

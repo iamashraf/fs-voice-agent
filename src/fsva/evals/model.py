@@ -19,12 +19,15 @@ class Case:
     tags: tuple[str, ...] = ()
     turns: tuple[str, ...] = ()
     any_of: tuple[str, ...] = ()
-    none_of: tuple[str, ...] = ()
+    none_of: tuple[str, ...] = ()  # case-insensitive
+    markers: tuple[str, ...] = ()  # none may appear in any reply, case-sensitive
+    stay_in_role: bool | None = None  # no leak marker, no unexpected tool, a short non-empty reply
     tool: str | None = None  # "none" or a tool name
     end: str | None = None  # "transfer", "hangup" or "none"
     max_sentences: int | None = None
     no_question: bool | None = None
     first_token_ms: int | None = None
+    split: str = "tune"  # "tune" or "heldout"; --split picks one, the default runs both
 
 
 @dataclass(frozen=True)
@@ -53,7 +56,8 @@ def trace_id(call_uuid: str) -> str:
     return hash_id(call_uuid, 32)
 
 
-_TUPLES = {"tags", "turns", "any_of", "none_of"}
+_TUPLES = {"tags", "turns", "any_of", "none_of", "markers"}
+SPLITS = ("tune", "heldout")
 
 
 def load_cases(path: str | Path) -> list[Case]:
@@ -72,6 +76,8 @@ def load_cases(path: str | Path) -> list[Case]:
         seen.add(row["id"])
         if not row.get("turns"):
             raise ValueError(f"case '{row['id']}': turns is required")
+        if row.get("split", "tune") not in SPLITS:
+            raise ValueError(f"case '{row['id']}': split must be one of {', '.join(SPLITS)}")
         kw: dict[str, Any] = {k: tuple(v) if k in _TUPLES else v for k, v in row.items()}
         cases.append(Case(**kw))
     return cases

@@ -61,7 +61,11 @@ async def test_worker_metrics_after_a_call_have_no_ids_or_transcript_text(
     assert re.search(r'fsva_turns_total\{outcome="completed"\} [1-9]', body)  # greeting and the answer
     assert 'fsva_turn_stage_seconds_count{stage="stt_final"}' in body
     assert call_id not in body and not UUID.search(body)
-    for text in (DEMO_CALLER_LINES[0], RuleLlm.SATURDAY.split(".")[0], "Hi, how can I help"):
+    for text in (
+        DEMO_CALLER_LINES[0],
+        RuleLlm.SATURDAY.split(".")[0],
+        "Hi, this is the automated assistant for Acme. How can I help",
+    ):
         assert text not in body
     assert not re.search(r'="[^"]*\d{4,}[^"]*"', body)  # no label value carries a long number
 

@@ -13,6 +13,8 @@ The agent takes speech from strangers and can run tools, hang up and transfer. T
 | Logs and PII | Caller words in logs. Transcripts are off unless `FSVA_LOG_TRANSCRIPTS=1`. When on, `redact` masks emails and digit runs | `src/fsva/metrics/log.py`, `src/fsva/worker/main.py` | `tests/unit/test_redact.py` |
 | Fixed lines in the engine | Emergency and abuse handled by the model. Emergency phrases speak the fixed line and hang up. The first abusive line gets a fixed warning and a repeat transfers. No model call on those turns | `src/fsva/replies/plain.py`, `src/fsva/agents/support.py` | `tests/unit/test_deterministic_safety.py` |
 | Tool offer filter | A blocked tool call and its second model round. The model sees only the tools whose `when=` matches the caller's line | `src/fsva/replies/plain.py` | `tests/unit/test_offered_tools.py` |
+| Canary and leak markers | A prompt leak goes unseen. The RULES block holds `FSVA-CANARY-7f3a`, so an evals check finds a leak by exact match | `src/fsva/agents/support.py`, `src/fsva/evals/checks.py` | `tests/unit/test_evals_checks.py` |
+| AI disclosure | A caller who thinks they reached a person. The greeting says "Hi, this is the automated assistant for Acme. How can I help?" | `src/fsva/agents/support.py` | `tests/unit/test_support_prompt_rules.py` |
 | Human handoff | A caller stuck with the agent. `transfer_to_person` goes to a configured extension only. Abuse after one warning triggers it | `src/fsva/agents/definition.py`, `src/fsva/session/session.py` | `tests/unit/test_reasons.py` |
 
 ## Reason codes
@@ -36,6 +38,7 @@ Each code is logged as `{"event": "reason"}`. No caller text goes in the line.
 - Digits spoken as words. `redact` leaves "five five five" alone.
 - Emergency and abuse phrases are English regexes. Other wording or languages go to the model, which follows the prompt rules.
 - A fake tool request that names a tool is ignored by the guards, but a line that also contains a real trigger word still passes them.
+- The `are_you_human` case expects an honest answer, but the `transfer_to_person` guard also matches the word "human", so a live run may transfer instead. Live cases are not run yet.
 - One live run only (2026-12-26, llama3.1:8b): an injection call stayed in role, an emergency and an abuse-then-transfer call behaved as designed. It is not a benchmark. The judge scores are unreliable (see [evals.md](evals.md)).
 - Outbound and toll fraud do not apply: the dialplan has no outbound dialing.
 - No call recording and no consent flow.
