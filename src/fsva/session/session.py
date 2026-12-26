@@ -9,15 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections import deque
-from collections.abc import Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Coroutine, Sequence
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
 from fsva.agents.definition import TRANSFER_TOOL, Agent
-from fsva.audio import frame_bytes, ms_bytes, pcm_ms, resample, rms_dbfs
+from fsva.audio import frame_bytes, ms_bytes, pcm_ms, rms_dbfs
 from fsva.clock import Clock
 from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event, redact
@@ -27,15 +26,28 @@ from fsva.replies.base import (
     CallAction,
     Message,
     ReplyEngine,
-    ReplyEvent,
     ReplyRequest,
     StateUpdate,
-    TextDelta,
     ToolFinished,
     ToolStarted,
 )
-from fsva.replies.sentences import SentenceSplitter
+from fsva.session.backchannel import is_backchannel
+from fsva.session.events import (
+    _Audio,
+    _Failed,
+    _Finished,
+    _FirstToken,
+    _Note,
+    _Reply,
+    _ReplyMsg,
+    _Sentence,
+    _SentenceDone,
+    _Stt,
+    _Timer,
+)
 from fsva.session.history import INTERRUPTED, SpokenSentence, heard_text
+from fsva.session.speaker import ReplyProducer
+from fsva.session.timers import Timers
 from fsva.transport.base import (
     AudioIn,
     CallAudio,
@@ -79,112 +91,6 @@ class SessionSettings:
     log_transcripts: bool = False
 
 
-_BACKCHANNEL = frozenset(
-    {"uh", "huh", "mhm", "mm", "hmm", "yeah", "yes", "ok", "okay", "right", "yep", "sure"}
-)
-_ANSWERS = frozenset({"yeah", "yes", "ok", "okay", "right", "yep", "sure"})
-
-
-def is_backchannel(text: str, after_question: bool) -> bool:
-    """English only. After a question, yes/ok are real answers, not acknowledgements."""
-    words = re.findall(r"[a-z]+", text.lower())
-    allowed = _BACKCHANNEL - _ANSWERS if after_question else _BACKCHANNEL
-    return bool(words) and all(w in allowed for w in words)
-
-
-# --- events posted by the session's own tasks ------------------------------------------
-@dataclass(frozen=True)
-class _Stt:
-    epoch: int
-    text: str
-
-
-@dataclass(frozen=True)
-class _Audio:
-    turn_id: int
-    index: int
-    text: str
-    pcm: bytes
-
-
-@dataclass(frozen=True)
-class _SentenceDone:
-    turn_id: int
-    index: int
-    text: str
-
-
-@dataclass(frozen=True)
-class _Note:
-    turn_id: int
-    event: ReplyEvent
-
-
-@dataclass(frozen=True)
-class _FirstToken:
-    turn_id: int
-
-
-@dataclass(frozen=True)
-class _Finished:
-    turn_id: int
-
-
-@dataclass(frozen=True)
-class _Failed:
-    turn_id: int
-    stage: str
-    error: str
-
-
-@dataclass(frozen=True)
-class _Timer:
-    name: str
-    gen: int
-
-
-_ReplyMsg = _Audio | _SentenceDone | _Note | _FirstToken | _Finished | _Failed
-
-
-class _TtsFailed(Exception):
-    pass
-
-
-@dataclass
-class _Sentence:
-    index: int
-    text: str
-    pcm: bytearray = field(default_factory=bytearray)  # kept until fully played
-    tts_done: bool = False
-    uid: str | None = None
-    start: int = 0  # byte offset where the current utterance starts
-    sent: int = 0  # bytes handed to the transport so far (absolute offset)
-    finish_sent: bool = False
-    heard_ms: int = 0
-    resume_ms: int = 0
-
-
-@dataclass
-class _Reply:
-    turn_id: int
-    fixed: bool = False
-    forced: bool = False  # final goodbye: not interruptible
-    task: asyncio.Task[None] | None = None
-    sentences: list[_Sentence] = field(default_factory=list)
-    done: bool = False
-    action: CallAction | None = None
-    state: Mapping[str, Any] | None = None
-    gen: int = 0
-    marks: dict[str, float] = field(default_factory=dict)
-
-    def sentence(self, index: int, text: str) -> _Sentence:
-        while len(self.sentences) <= index:
-            self.sentences.append(_Sentence(len(self.sentences), ""))
-        s = self.sentences[index]
-        s.text = s.text or text
-        return s
-
-
 class Session:
     def __init__(
         self,
@@ -221,6 +127,16 @@ class Session:
         self._turn_id = 0
         self._reply: _Reply | None = None
         self._uids: dict[str, _Sentence] = {}
+        self._speaker = ReplyProducer(
+            engine=engine,
+            tts=tts,
+            inbox=self._inbox,
+            rate=self._rate,
+            log=self._log,
+            call_id=self.call_id,
+            spawn=self._spawn,
+        )
+        self._timers = Timers(clock, self._inbox, self._spawn)
         self._epoch = 0
         self._user_open = False
         self._transcript: _Stt | None = None
@@ -236,8 +152,6 @@ class Session:
         self._levels: list[float] = []
         self._no_answer_tries = 0
         self._dtmf = ""
-        self._timers: dict[str, asyncio.Task[None]] = {}
-        self._gens: dict[str, int] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._end: EndReason | None = None
         self._fallback_tried = False
@@ -250,7 +164,7 @@ class Session:
     # --- main loop ---------------------------------------------------------------
     async def run(self) -> EndReason:
         self._spawn(self._pump())
-        self._set_timer("max_agent", self.s.max_agent_s)
+        self._timers.set("max_agent", self.s.max_agent_s)
         self._speak_fixed(self.agent.greeting)
         try:
             while self._end is None:
@@ -292,8 +206,7 @@ class Session:
         elif isinstance(ev, _Stt):
             await self._on_transcript(ev)
         elif isinstance(ev, _Timer):
-            if self._gens.get(ev.name) == ev.gen:
-                self._timers.pop(ev.name, None)
+            if self._timers.due(ev):
                 await self._on_timer(ev.name)
         elif isinstance(ev, _ReplyMsg):
             r = self._reply
@@ -324,8 +237,7 @@ class Session:
             await self.stt.reset()
             for f in self._preroll:
                 await self.stt.push(f)
-            self._cancel_timer("no_answer")
-            self._cancel_timer("ack_wait")
+            self._timers.cancel("no_answer", "ack_wait")
             self._no_answer_tries = 0
             if self.state is State.THINKING:
                 self._hold = True  # keep the LLM running, hold its audio
@@ -333,7 +245,7 @@ class Session:
         if sig is Signal.SPEECH_RESUME:
             self._epoch += 1
             self._commit_wanted = None
-            self._cancel_timer("ack_wait")
+            self._timers.cancel("ack_wait")
             if self.state is State.THINKING:
                 self._hold = True
             return False
@@ -344,7 +256,7 @@ class Session:
                 return False
             self._request_transcript()
             if self.state is State.MAYBE_INTERRUPTED:
-                self._set_timer("ack_wait", max(0.0, self.s.ack_wait_s - self._tracker.silence_ms / 1000))
+                self._timers.set("ack_wait", max(0.0, self.s.ack_wait_s - self._tracker.silence_ms / 1000))
             return False
         self._commit_wanted = "force" if sig is Signal.COMMIT_FORCE else "check"
         await self._try_commit()
@@ -403,8 +315,7 @@ class Session:
         await self._close_user_turn()
         if self.state is State.THINKING:  # held reply and no words (a cough): release it
             self._hold = False
-            await self._send_pending()
-            await self._check_done()
+            await self._send_and_check()
             return
         text, self._carry = f"{self._carry} {text}".strip(), ""
         if not text:
@@ -428,88 +339,18 @@ class Session:
             speech_end=self._speech_end_at or now, stt_final=self._transcript_at or now, turn_committed=now
         )
         self._reply, self.state, self._hold, self._speaking_since = r, State.THINKING, False, None
-        self._cancel_timer("no_answer")
+        self._timers.cancel("no_answer")
         fields: dict[str, Any] = {"text": redact(text)} if self.s.log_transcripts else {}
         log_event(self._log, "turn_committed", call_id=self.call_id, turn_id=r.turn_id, **fields)
         req = ReplyRequest(r.turn_id, tuple(self.history), dict(self.engine_state))
-        r.task = self._spawn(self._run_engine(r.turn_id, req))
+        r.task = self._speaker.start_engine(r.turn_id, req)
 
     def _speak_fixed(self, text: str, action: CallAction | None = None, forced: bool = False) -> None:
         self._turn_id += 1
         r = _Reply(self._turn_id, fixed=True, forced=forced, action=action)
         r.marks["turn_committed"] = self.clock.now()
         self._reply, self.state, self._hold, self._speaking_since = r, State.SPEAKING, False, None
-        r.task = self._spawn(self._run_fixed(r.turn_id, text))
-
-    async def _run_fixed(self, turn_id: int, text: str) -> None:
-        sp = SentenceSplitter()
-        try:
-            for i, part in enumerate(sp.push(text + " ") + sp.flush()):
-                await self._synth(turn_id, i, part)
-            self._inbox.put(_Finished(turn_id))
-        except _TtsFailed as e:
-            self._inbox.put(_Failed(turn_id, "tts", str(e)))
-
-    async def _run_engine(self, turn_id: int, req: ReplyRequest) -> None:
-        index = 0
-        for attempt in (1, 2):
-            splitter, noted = SentenceSplitter(), False
-            try:
-                first = True
-                async for ev in self.engine.reply(req):
-                    if isinstance(ev, TextDelta):
-                        if first:
-                            self._inbox.put(_FirstToken(turn_id))
-                            first = False
-                        for sentence in splitter.push(ev.text):
-                            await self._synth(turn_id, index, sentence)
-                            index += 1
-                    else:
-                        noted = True
-                        self._inbox.put(_Note(turn_id, ev))
-                for sentence in splitter.flush():
-                    await self._synth(turn_id, index, sentence)
-                    index += 1
-                self._inbox.put(_Finished(turn_id))
-                return
-            except _TtsFailed as e:
-                self._inbox.put(_Failed(turn_id, "tts", str(e)))
-                return
-            except Exception as e:  # LLM/engine error: one retry if nothing was said yet
-                log_event(
-                    self._log,
-                    "llm_error",
-                    call_id=self.call_id,
-                    turn_id=turn_id,
-                    attempt=attempt,
-                    error=repr(e),
-                )
-                if attempt == 2 or index > 0 or noted:
-                    self._inbox.put(_Failed(turn_id, "llm", repr(e)))
-                    return
-
-    async def _synth(self, turn_id: int, index: int, text: str) -> None:
-        for attempt in (1, 2):
-            got = False
-            try:
-                async for chunk in self.tts.speak(text):
-                    pcm = resample(chunk, self.tts.sample_rate, self._rate)
-                    if pcm:
-                        got = True
-                        self._inbox.put(_Audio(turn_id, index, text, pcm))
-                break
-            except Exception as e:
-                log_event(
-                    self._log,
-                    "tts_error",
-                    call_id=self.call_id,
-                    turn_id=turn_id,
-                    attempt=attempt,
-                    error=repr(e),
-                )
-                if attempt == 2 or got:
-                    raise _TtsFailed(repr(e)) from e
-        self._inbox.put(_SentenceDone(turn_id, index, text))
+        r.task = self._speaker.start_fixed(r.turn_id, text)
 
     async def _on_reply_msg(self, r: _Reply, ev: _ReplyMsg) -> None:
         now = self.clock.now()
@@ -521,8 +362,7 @@ class Session:
             s = r.sentence(ev.index, ev.text)
             s.pcm += b"\x00" * (-len(s.pcm) % self._fb)  # whole frames only, or the end never plays
             s.tts_done = True
-            await self._send_pending()
-            await self._check_done()
+            await self._send_and_check()
         elif isinstance(ev, _FirstToken):
             r.marks.setdefault("llm_first_token", now)
         elif isinstance(ev, _Note):
@@ -588,11 +428,14 @@ class Session:
                 s.finish_sent = True
                 await self.audio.finish(s.uid)
 
+    def _mark_heard(self, s: _Sentence, position_ms: int) -> None:
+        s.heard_ms = max(s.heard_ms, pcm_ms(s.start, self._rate) + position_ms)
+
     async def _on_played(self, ev: Played) -> None:
         s = self._uids.get(ev.utterance_id)
         if s is None:
             return  # cleared or finished utterance: ignore, even if it was already queued
-        s.heard_ms = max(s.heard_ms, pcm_ms(s.start, self._rate) + ev.position_ms)
+        self._mark_heard(s, ev.position_ms)
         if self._reply is not None and ev.position_ms > 0:
             self._reply.marks.setdefault("audio_heard", self.clock.now())
         if self._played_full(s):
@@ -603,11 +446,15 @@ class Session:
         for p in plays:
             s = self._uids.get(p.utterance_id)
             if s is not None:
-                s.heard_ms = max(s.heard_ms, pcm_ms(s.start, self._rate) + p.position_ms)
+                self._mark_heard(s, p.position_ms)
         self._uids.clear()
         if self._reply is not None:
             for s in self._reply.sentences:
                 s.uid, s.finish_sent = None, False
+
+    async def _send_and_check(self) -> None:
+        await self._send_pending()
+        await self._check_done()
 
     async def _check_done(self) -> None:
         r = self._reply
@@ -675,7 +522,7 @@ class Session:
                 caller_dbfs=round(level, 1),
             )
             self.state = State.MAYBE_INTERRUPTED
-            self._set_timer("long_barge", self.s.long_barge_s)
+            self._timers.set("long_barge", self.s.long_barge_s)
 
     def _asked_question(self) -> bool:
         r = self._reply
@@ -683,8 +530,7 @@ class Session:
         return bool(heard) and heard[-1].text.rstrip().endswith("?")
 
     async def _resume(self) -> None:
-        self._cancel_timer("long_barge")
-        self._cancel_timer("ack_wait")
+        self._timers.cancel("long_barge", "ack_wait")
         await self._close_user_turn()
         r = self._reply
         if r is None:
@@ -695,12 +541,10 @@ class Session:
             s.resume_ms = 0  # replay from the START of the interrupted sentence
         self.state, self._speaking_since = State.SPEAKING, None
         log_event(self._log, "resume", call_id=self.call_id, turn_id=r.turn_id)
-        await self._send_pending()
-        await self._check_done()
+        await self._send_and_check()
 
     async def _real_interrupt(self) -> None:
-        self._cancel_timer("long_barge")
-        self._cancel_timer("ack_wait")
+        self._timers.cancel("long_barge", "ack_wait")
         await self._cancel_reply(save_heard=True)
         self.state = State.LISTENING
         await self._try_commit()
@@ -710,20 +554,19 @@ class Session:
         if self.state is State.CLOSING or (self._reply is not None and self._reply.forced):
             return
         if self._reply is not None:  # keypresses interrupt immediately
-            self._cancel_timer("long_barge")
-            self._cancel_timer("ack_wait")
+            self._timers.cancel("long_barge", "ack_wait")
             await self._cancel_reply(save_heard=True)
             self._hold = False
             self.state = State.LISTENING
-        self._cancel_timer("no_answer")
+        self._timers.cancel("no_answer")
         if digit == "#":
             await self._commit_digits()
             return
         self._dtmf += digit
-        self._set_timer("dtmf", self.s.dtmf_gap_s)
+        self._timers.set("dtmf", self.s.dtmf_gap_s)
 
     async def _commit_digits(self) -> None:
-        self._cancel_timer("dtmf")
+        self._timers.cancel("dtmf")
         digits, self._dtmf = self._dtmf, ""
         if not digits or self.state is not State.LISTENING:
             return
@@ -736,30 +579,29 @@ class Session:
         if self._lost:
             return
         self._lost = True
-        self._cancel_timer("no_answer")
-        self._set_timer("reconnect_hold", self.s.reconnect_hold_s)
+        self._timers.cancel("no_answer")
+        self._timers.set("reconnect_hold", self.s.reconnect_hold_s)
         log_event(self._log, "connection_lost", call_id=self.call_id)
 
     async def _on_restored(self) -> None:
         if not self._lost:
             return
         self._lost = False
-        self._cancel_timer("reconnect_hold")
+        self._timers.cancel("reconnect_hold")
         log_event(self._log, "connection_restored", call_id=self.call_id)
         r = self._reply
         if r is not None and self._uids:
             self._apply_heard(await self.audio.clear())
             for s in r.sentences:
                 s.resume_ms = s.heard_ms  # resume from the last known heard position
-        await self._send_pending()
-        await self._check_done()
+        await self._send_and_check()
         if self.state is State.LISTENING and not self._user_open:
             self._arm_no_answer()
 
     # --- timers -----------------------------------------------------------------------
     def _arm_no_answer(self) -> None:
         if not self._lost and self.state is State.LISTENING:
-            self._set_timer("no_answer", self.s.no_answer_s)
+            self._timers.set("no_answer", self.s.no_answer_s)
 
     async def _on_timer(self, name: str) -> None:
         if name == "no_answer" and self.state is State.LISTENING and not self._user_open:
@@ -789,25 +631,10 @@ class Session:
         elif name == "close_wait" and self._end is None:
             self._end = self._closing_reason  # transport never reported the end: do not wait forever
 
-    def _set_timer(self, name: str, seconds: float) -> None:
-        self._cancel_timer(name)
-        self._timers[name] = self._spawn(self._fire(name, self._gens[name], seconds))
-
-    def _cancel_timer(self, name: str) -> None:
-        self._gens[name] = self._gens.get(name, 0) + 1
-        t = self._timers.pop(name, None)
-        if t is not None:
-            t.cancel()
-
-    async def _fire(self, name: str, gen: int, seconds: float) -> None:
-        await self.clock.sleep(seconds)
-        self._inbox.put(_Timer(name, gen))
-
     # --- actions and teardown ------------------------------------------------------------
     async def _act(self, action: CallAction) -> None:
         self.state = State.CLOSING
-        for name in list(self._timers):
-            self._cancel_timer(name)
+        self._timers.cancel_all()
         self._closing_reason = EndReason.HANGUP
         log_event(
             self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=action.destination
@@ -828,7 +655,7 @@ class Session:
             if action.kind == "transfer":  # refused: do not strand the caller
                 self._speak_fixed(self.s.goodbye, CallAction("hangup"), forced=True)
                 return
-        self._set_timer("close_wait", self.s.close_wait_s)
+        self._timers.set("close_wait", self.s.close_wait_s)
 
     async def _safe_fallback(self) -> None:
         log_reason(self._log, Reason.WORKER_FALLBACK, call_id=self.call_id)
@@ -839,8 +666,7 @@ class Session:
 
     async def _shutdown(self) -> None:
         self.state = State.CLOSING
-        for name in list(self._timers):
-            self._cancel_timer(name)
+        self._timers.cancel_all()
         if self._reply is not None:
             self._log_turn(self._reply, "cancelled")
             self._reply = None

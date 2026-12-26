@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from fsva.audio import frame_bytes, ms_bytes, mulaw_decode, mulaw_encode, pcm_ms
-from fsva.clock import Clock, with_timeout
+from fsva.clock import Clock
 from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event
 from fsva.transport.base import (
@@ -33,12 +33,12 @@ from fsva.transport.base import (
     EndReason,
     Played,
 )
+from fsva.transport.earshot_commands import CommandChannel
 
 SEND_AHEAD_MS = 1000
 FIRST_MARK_MS = 20
 MARK_EVERY_MS = 100
 FENCE_TIMEOUT_S = 0.5
-COMMAND_TIMEOUT_S = 2.0
 GAP_FILL_MIN_FRAMES = 3  # tolerate network jitter below this
 GAP_FILL_MAX_FRAMES = 450  # 9 s, the reconnect hold
 
@@ -84,8 +84,7 @@ class EarshotCall:
         self._lock = asyncio.Lock()
         self._ticker: asyncio.Task[None] | None = None
         self._fence_timer: asyncio.Task[None] | None = None
-        self._cmds = 0
-        self._waiters: dict[str, asyncio.Future[bool]] = {}
+        self._commands = CommandChannel(clock, lambda: self._ws, lambda: self._ended, self._ev)
         self._transferring = False
         self._stopped = False
         self._ended = False
@@ -94,6 +93,9 @@ class EarshotCall:
         self.connects = 0
         self.gap_frames = 0
         self.stream_sid = ""
+
+    def _ev(self, event: str, **fields: Any) -> None:
+        log_event(self._log, event, call_id=self._info.call_id, **fields)
 
     @property
     def info(self) -> CallInfo:
@@ -112,7 +114,7 @@ class EarshotCall:
         if self.connects > 1:
             self._await_start = True
             self._events.put(ConnectionRestored())
-            log_event(self._log, "socket_restored", call_id=self._info.call_id, connects=self.connects)
+            self._ev("socket_restored", connects=self.connects)
         if self._ticker is None:
             self._ticker = asyncio.create_task(self._tick())
         await self._pump()
@@ -124,7 +126,7 @@ class EarshotCall:
         if not (self._stopped or self._ended):
             self._echoes_lost = True
             self._events.put(ConnectionLost())  # close without stop = lost connection
-            log_event(self._log, "socket_lost", call_id=self._info.call_id)
+            self._ev("socket_lost")
 
     def on_text(self, text: str) -> None:
         try:
@@ -134,9 +136,7 @@ class EarshotCall:
         if not isinstance(msg, dict):
             return
         if msg.get("type") == "command_result":
-            fut = self._waiters.pop(str(msg.get("id")), None)
-            if fut is not None and not fut.done():
-                fut.set_result(msg.get("ok") is not False)
+            self._commands.on_result(msg)
             return
         event = msg.get("event")
         body = msg.get(str(event))
@@ -254,32 +254,12 @@ class EarshotCall:
     # --- CallControl ---------------------------------------------------------------------
     async def transfer(self, destination: str) -> None:
         self._transferring = True
-        if not await self._command({"type": "command", "action": "transfer", "to": destination}):
+        if not await self._commands.send({"type": "command", "action": "transfer", "to": destination}):
             self._transferring = False
             raise RuntimeError("transfer refused")
 
     async def hangup(self) -> None:
-        await self._command({"type": "command", "action": "hangup"})
-
-    async def _command(self, body: dict[str, Any]) -> bool:
-        """True when the module answers ok:true or the call stops. False for ok:false, no socket, a send error or no answer in 2 s."""
-        if self._ended or self._ws is None:
-            log_event(self._log, "command_not_sent", call_id=self._info.call_id, action=body["action"])
-            return False
-        self._cmds += 1
-        cid = f"c{self._cmds}"
-        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        self._waiters[cid] = fut
-        try:
-            await self._ws.send(json.dumps({**body, "id": cid}))
-            return bool(await with_timeout(self._clock, fut, COMMAND_TIMEOUT_S))
-        except TimeoutError:
-            log_event(self._log, "command_timeout", call_id=self._info.call_id, action=body["action"])
-        except Exception as e:
-            log_event(self._log, "command_failed", call_id=self._info.call_id, error=repr(e))
-        finally:
-            self._waiters.pop(cid, None)
-        return False
+        await self._commands.send({"type": "command", "action": "hangup"})
 
     async def close(self) -> None:
         """Worker is done with this call. Closing the socket makes the module reconnect and give up."""
@@ -299,9 +279,7 @@ class EarshotCall:
         if self._ended:
             return
         self._ended = True
-        for fut in self._waiters.values():
-            if not fut.done():
-                fut.set_result(True)  # stop counts as success for a pending command
+        self._commands.resolve_all()
         self._events.put(CallEnded(reason))
 
     def _utt(self, uid: str) -> _Utt:
@@ -335,7 +313,7 @@ class EarshotCall:
             await ws.send(json.dumps({"event": "clear"}))
             await ws.send(json.dumps({"event": "mark", "mark": {"name": fence}}))
         except Exception as e:
-            log_event(self._log, "send_failed", call_id=self._info.call_id, error=repr(e))
+            self._ev("send_failed", error=repr(e))
         if self._fence_timer is not None:
             self._fence_timer.cancel()
         self._fence_timer = asyncio.create_task(self._fence_timeout(fence))
@@ -344,7 +322,7 @@ class EarshotCall:
         await self._clock.sleep(FENCE_TIMEOUT_S)
         if self._fence == fence:
             self._fence = None
-            log_event(self._log, "fence_timeout", call_id=self._info.call_id, fence=fence)
+            self._ev("fence_timeout", fence=fence)
 
     async def _tick(self) -> None:
         while not self._ended:
@@ -358,7 +336,7 @@ class EarshotCall:
             try:
                 await self._pump_locked()
             except Exception as e:  # socket died mid-send: the session resumes from heard on restore
-                log_event(self._log, "send_failed", call_id=self._info.call_id, error=repr(e))
+                self._ev("send_failed", error=repr(e))
 
     async def _pump_locked(self) -> None:
         ahead = ms_bytes(SEND_AHEAD_MS, self._rate)

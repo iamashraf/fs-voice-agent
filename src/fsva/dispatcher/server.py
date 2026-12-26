@@ -160,38 +160,11 @@ class Dispatcher:
                 kind = data.get("type")
                 if kind == "register":
                     worker_id = str(data["worker_id"])
-                    self.registry.register(
-                        worker_id,
-                        str(data["address"]),
-                        data.get("agents", []),
-                        int(data.get("capacity", 1)),
-                        set(data.get("calls", [])),
-                    )
-                    self._sockets[worker_id] = ws
-                    log_event(
-                        self._log, "worker_registered", worker_id=worker_id, calls=len(data.get("calls", []))
-                    )
+                    self._register(ws, worker_id, data)
                 elif worker_id is None:
                     break  # register must come first
-                elif kind == "heartbeat":
-                    self.registry.heartbeat(worker_id, set(data.get("calls", [])))
-                elif kind in ("reserved", "refused"):
-                    fut = self._pending.get(str(data.get("req_id")))
-                    if fut is not None and not fut.done():
-                        fut.set_result(kind == "reserved")
-                elif kind == "call_ended":
-                    self.registry.call_ended(worker_id, str(data.get("call_uuid")))
-                    log_event(
-                        self._log,
-                        "call_ended",
-                        worker_id=worker_id,
-                        call_uuid=data.get("call_uuid"),
-                        reason=data.get("reason"),
-                        metrics=data.get("metrics", {}),
-                    )
-                elif kind == "draining":
-                    self.registry.set_draining(worker_id)
-                    log_event(self._log, "worker_draining", worker_id=worker_id)
+                else:
+                    self._on_worker_msg(worker_id, kind, data)
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             log_event(self._log, "bad_control_message", worker_id=worker_id, error=repr(e))
         finally:
@@ -200,3 +173,35 @@ class Dispatcher:
                 self.registry.disconnected(worker_id)
                 log_event(self._log, "worker_gone", worker_id=worker_id)
         return ws
+
+    def _register(self, ws: web.WebSocketResponse, worker_id: str, data: dict[str, Any]) -> None:
+        self.registry.register(
+            worker_id,
+            str(data["address"]),
+            data.get("agents", []),
+            int(data.get("capacity", 1)),
+            set(data.get("calls", [])),
+        )
+        self._sockets[worker_id] = ws
+        log_event(self._log, "worker_registered", worker_id=worker_id, calls=len(data.get("calls", [])))
+
+    def _on_worker_msg(self, worker_id: str, kind: object, data: dict[str, Any]) -> None:
+        if kind == "heartbeat":
+            self.registry.heartbeat(worker_id, set(data.get("calls", [])))
+        elif kind in ("reserved", "refused"):
+            fut = self._pending.get(str(data.get("req_id")))
+            if fut is not None and not fut.done():
+                fut.set_result(kind == "reserved")
+        elif kind == "call_ended":
+            self.registry.call_ended(worker_id, str(data.get("call_uuid")))
+            log_event(
+                self._log,
+                "call_ended",
+                worker_id=worker_id,
+                call_uuid=data.get("call_uuid"),
+                reason=data.get("reason"),
+                metrics=data.get("metrics", {}),
+            )
+        elif kind == "draining":
+            self.registry.set_draining(worker_id)
+            log_event(self._log, "worker_draining", worker_id=worker_id)

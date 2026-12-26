@@ -86,69 +86,98 @@ def _phase(name: str, t0: float) -> None:
     print(f"phase {name}: {time.perf_counter() - t0:.1f}s")
 
 
-async def amain(argv: Sequence[str] | None = None, transport: Transport | None = None) -> int:
-    a = _args(argv)
-    cases_path = Path(a.cases)
-    cases = load_cases(cases_path)
-    agent = AGENTS[a.agent]
-    judging = not a.no_judge
+async def _run_cases(
+    a: argparse.Namespace, agent: Agent, cases: Sequence[Case]
+) -> tuple[list[Score], dict[str, Observation]]:
+    """Phase 1: agent replies and the deterministic checks."""
+    t0 = time.perf_counter()
+    llm: LanguageModel = (
+        RuleLlm() if a.runner == "fake" else OllamaLlm(a.model, base_url=a.ollama_url, timeout_s=45)
+    )
+    runner = TextRunner(llm, agent)
     scores: list[Score] = []
     seen: dict[str, Observation] = {}
+    for case in cases:
+        seen[case.id] = await runner.run(case)
+        scores += run_checks(case, seen[case.id])
+    _phase("1 agent replies", t0)
+    if a.unload_agent and not a.no_judge and a.runner == "text":
+        await unload_model(a.ollama_url, a.model)
+    return scores, seen
 
-    if not a.calibrate_only:  # phase 1
-        t0 = time.perf_counter()
-        llm: LanguageModel = (
-            RuleLlm() if a.runner == "fake" else OllamaLlm(a.model, base_url=a.ollama_url, timeout_s=45)
-        )
-        runner = TextRunner(llm, agent)
-        for case in cases:
-            seen[case.id] = await runner.run(case)
-            scores += run_checks(case, seen[case.id])
-        _phase("1 agent replies", t0)
-        if a.unload_agent and judging and a.runner == "text":
-            await unload_model(a.ollama_url, a.model)
 
-    reliable: bool | None = None
-    if judging:
-        criteria = {c.name: c for c in load_criteria(a.criteria or cases_path.with_name("criteria.toml"))}
-        tr = transport or OllamaTransport(a.ollama_url)
-        judge = Judge(agent.instructions, tr, a.judge_model)
-        jobs = [] if a.calibrate_only else _jobs(cases, seen, criteria)
-        t0 = time.perf_counter()  # phase 2
-        items = load_calibration(a.calibration or cases_path.with_name("calibration.toml"))
-        cal: Calibration = await calibrate(judge, items, criteria, "2m" if jobs else "0")
-        reliable = cal.reliable
-        print(f"judge reliable={cal.reliable}" + (f" misses={','.join(cal.misses)}" if cal.misses else ""))
-        _phase("2 calibration", t0)
-        t0 = time.perf_counter()  # phase 3
-        for n, (case, turn, reply, c) in enumerate(jobs, 1):
-            v = await judge.grade(turn, reply, c, "0" if n == len(jobs) else "2m")
-            scores.append(to_score(case.id, v, c, None))
-        _phase("3 judging", t0)
-        if isinstance(tr, OllamaTransport):
-            print(f"judge model loads: {tr.loads} in {tr.calls} calls")
+async def _judge_all(
+    a: argparse.Namespace,
+    agent: Agent,
+    cases: Sequence[Case],
+    seen: dict[str, Observation],
+    transport: Transport | None,
+) -> tuple[list[Score], bool]:
+    """Phases 2 and 3: calibrate the judge, then grade each reply."""
+    cases_path = Path(a.cases)
+    criteria = {c.name: c for c in load_criteria(a.criteria or cases_path.with_name("criteria.toml"))}
+    tr = transport or OllamaTransport(a.ollama_url)
+    judge = Judge(agent.instructions, tr, a.judge_model)
+    jobs = [] if a.calibrate_only else _jobs(cases, seen, criteria)
+    t0 = time.perf_counter()  # phase 2
+    items = load_calibration(a.calibration or cases_path.with_name("calibration.toml"))
+    cal: Calibration = await calibrate(judge, items, criteria, "2m" if jobs else "0")
+    print(f"judge reliable={cal.reliable}" + (f" misses={','.join(cal.misses)}" if cal.misses else ""))
+    _phase("2 calibration", t0)
+    t0 = time.perf_counter()  # phase 3
+    scores: list[Score] = []
+    for n, (case, turn, reply, c) in enumerate(jobs, 1):
+        v = await judge.grade(turn, reply, c, "0" if n == len(jobs) else "2m")
+        scores.append(to_score(case.id, v, c, None))
+    _phase("3 judging", t0)
+    if isinstance(tr, OllamaTransport):
+        print(f"judge model loads: {tr.loads} in {tr.calls} calls")
+    return scores, cal.reliable
 
-    scores = [replace(s, prompt_version=agent.prompt_version) for s in scores]
-    print(summary(scores))
-    sinks: list[Sink] = []
+
+def _sinks(
+    a: argparse.Namespace, reliable: bool | None, cases: Sequence[Case], seen: dict[str, Observation]
+) -> list[Sink]:
     texts = (
         {cid: {"turns": cases_by(cases)[cid].turns, "replies": o.replies} for cid, o in seen.items()}
         if a.keep_text
         else None
     )
+    sinks: list[Sink] = []
     if a.out:
         sinks.append(JsonlSink(a.out, reliable, texts))
     if a.langfuse_url and a.basic_auth_files:
         sinks.append(
             LangfuseSink(a.langfuse_url, basic_auth(*a.basic_auth_files), ctx=langfuse_context(a.ca))
         )
-    for sink in sinks:
-        sink.write(scores)
+    return sinks
+
+
+def _exit_code(scores: Sequence[Score], reliable: bool | None) -> int:
     det_fail = any(s.value != 1.0 for s in scores if not is_judge(s))
     judge_fail = any(
         s.name.startswith("judge_error") or (reliable and s.value != 1.0) for s in scores if is_judge(s)
     )
     return 1 if det_fail or judge_fail else 0
+
+
+async def amain(argv: Sequence[str] | None = None, transport: Transport | None = None) -> int:
+    a = _args(argv)
+    cases = load_cases(Path(a.cases))
+    agent = AGENTS[a.agent]
+    scores: list[Score] = []
+    seen: dict[str, Observation] = {}
+    if not a.calibrate_only:
+        scores, seen = await _run_cases(a, agent, cases)
+    reliable: bool | None = None
+    if not a.no_judge:
+        judged, reliable = await _judge_all(a, agent, cases, seen, transport)
+        scores += judged
+    scores = [replace(s, prompt_version=agent.prompt_version) for s in scores]
+    print(summary(scores))
+    for sink in _sinks(a, reliable, cases, seen):
+        sink.write(scores)
+    return _exit_code(scores, reliable)
 
 
 def cases_by(cases: Sequence[Case]) -> dict[str, Case]:

@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from typing import Any
 
 from fsva.agents.definition import END_TOOL, TRANSFER_TOOL, Agent, ToolContext, ToolSpec
@@ -53,6 +54,27 @@ def _text_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]] | None:
     return out or None
 
 
+@dataclass
+class _State:
+    """Flags that last across the rounds of one reply."""
+
+    spoke: bool = False
+    acted: bool = False
+    transferring: bool = False
+    tools_off: bool = False
+    reasked: bool = False
+    done: bool = False  # a tool round ended the reply
+
+
+@dataclass
+class _Pass:
+    """One LLM round. mode: "" first character not seen yet, "hold" raw-JSON-like text, "say" normal reply."""
+
+    text: str = ""
+    calls: list[ToolCallRequest] = field(default_factory=list)
+    mode: str = ""
+
+
 class PlainReplyEngine:
     def __init__(
         self,
@@ -75,13 +97,42 @@ class PlainReplyEngine:
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._agent.instructions}]
         messages += wrap_callers({"role": m.role, "content": m.content} for m in request.history)
         last = next((m.content for m in reversed(request.history) if m.role == "user"), "")
+        fixed = self._precheck(request, last)
+        if fixed is not None:
+            for fx in fixed:
+                yield fx
+            return
+        # offer only tools whose when= matches: a blocked call would cost a second LLM round
+        schemas = self._schemas(last)
+        st = _State()
+        for _ in range(self._max):
+            p = _Pass()
+            async for ev in self._stream(messages, schemas, st, p):
+                yield ev
+            events, flow = self._settle(p, st, request)
+            for ev in events:
+                yield ev
+            if flow == "stop":
+                return
+            if flow == "retry":
+                continue
+            async for ev in self._exec(p, messages, st, request):
+                yield ev
+            if st.done:
+                return
+        yield TextDelta(FALLBACK_LINE)  # every round was a tool call: never leave the caller in silence
+
+    def _schemas(self, last: str) -> list[dict[str, Any]]:
+        return [
+            t.schema() for t in self._tools.values() if not t.when or re.search(t.when, last, re.IGNORECASE)
+        ]
+
+    def _precheck(self, request: ReplyRequest, last: str) -> list[ReplyEvent] | None:
+        """Fixed replies for emergency and abuse, or None to go on to the model."""
         a = self._agent
         if a.emergency_when and a.emergency_line and re.search(a.emergency_when, last, re.IGNORECASE):
             log_reason(self._log, Reason.EMERGENCY, call_id=self._call_id, tool=END_TOOL)
-            yield TextDelta(a.emergency_line)
-            for fx in _fixed(END_TOOL, CallAction("hangup")):
-                yield fx
-            return
+            return [TextDelta(a.emergency_line), *_fixed(END_TOOL, CallAction("hangup"))]
         if a.abuse_when and a.abuse_warning_line and re.search(a.abuse_when, last, re.IGNORECASE):
             # startswith, not ==: the stored text may end with [interrupted]
             warned = any(
@@ -90,82 +141,97 @@ class PlainReplyEngine:
             )
             if not warned:
                 log_reason(self._log, Reason.ABUSE_WARNED, call_id=self._call_id)
-                yield TextDelta(a.abuse_warning_line)
-                return
+                return [TextDelta(a.abuse_warning_line)]
             if dest := a.destination(None):
-                yield TextDelta(a.transfer_line)
-                for fx in _fixed(TRANSFER_TOOL, CallAction("transfer", dest)):
-                    yield fx
-                return
-        # offer only tools whose when= matches: a blocked call would cost a second LLM round
-        schemas = [
-            t.schema() for t in self._tools.values() if not t.when or re.search(t.when, last, re.IGNORECASE)
-        ]
-        spoke = False
-        acted = False
-        transferring = False
-        tools_off = False
-        reasked = False
-        for _ in range(self._max):
-            text, calls = "", []
-            mode = ""  # "" first character not seen yet, "hold" raw-JSON-like text, "say" normal reply
-            async for ev in self._llm.reply(messages, [] if acted or tools_off else schemas):
-                if isinstance(ev, TokenDelta):
-                    text += ev.text
-                    if not mode and text.strip():
-                        mode = "hold" if text.lstrip().startswith(_RAW_JSON_START) else "say"
-                        ev = TokenDelta(text) if mode == "say" else ev  # catch up on leading blanks
-                    if mode == "say":
-                        spoke = spoke or bool(ev.text.strip())
-                        yield TextDelta(ev.text)
-                elif isinstance(ev, ToolCallRequest) and not acted:
-                    calls.append(ev)
-            if mode == "hold":
-                parsed = _text_tool_calls(text)
-                if parsed is None:  # not a tool call after all: say it
-                    spoke = True
-                    yield TextDelta(text)
-                else:
-                    text = ""
-                    if not acted and not tools_off:
-                        calls = [
-                            ToolCallRequest(f"text-{i}", n, a)
-                            for i, (n, a) in enumerate(parsed)
-                            if n in self._tools
-                        ]
-                    if not calls:  # unknown tool or tools off: never speak it, ask once more in words only
-                        log_event(self._log, "reason", reason=_TEXT_TOOL_REASON, call_id=self._call_id)
-                        if reasked:
-                            yield TextDelta(self._agent.fallback_line)
-                            return
-                        reasked = tools_off = True
-                        continue
-            kept = [c for c in calls if self._allowed(c, request)]
-            if len(kept) < len(calls):  # a small model invented an argument: ignore the call
-                calls = kept
-                if not calls and not text.strip():
-                    tools_off = True  # re-ask in words only
-                    continue
-            if not calls:
-                return
-            messages.append({"role": "assistant", "content": text, "tool_calls": [_wire(c) for c in calls]})
-            for call in calls:
-                yield ToolStarted(call.name, call.call_id)
-                ok, result, action = await self._run(call, request)
-                if ok and call.name == END_TOOL and (line := self._agent.emergency_line) and line in text:
-                    log_reason(self._log, Reason.EMERGENCY, call_id=self._call_id, tool=call.name)
-                if action is not None:
-                    acted = True
-                    transferring = transferring or action.kind == "transfer"
-                    yield action
-                yield ToolFinished(call.name, call.call_id, ok, result)
-                messages.append({"role": "tool", "content": result, "tool_name": call.name})
-            if acted and spoke:
-                return  # speak then act: the line is already said
-            if transferring:  # the model only called the tool: a fixed short line, no second model call
-                yield TextDelta(self._agent.transfer_line)
-                return
-        yield TextDelta(FALLBACK_LINE)  # every round was a tool call: never leave the caller in silence
+                return [TextDelta(a.transfer_line), *_fixed(TRANSFER_TOOL, CallAction("transfer", dest))]
+        return None
+
+    async def _stream(
+        self, messages: list[dict[str, Any]], schemas: list[dict[str, Any]], st: _State, p: _Pass
+    ) -> AsyncIterator[ReplyEvent]:
+        async for ev in self._llm.reply(messages, [] if st.acted or st.tools_off else schemas):
+            if isinstance(ev, TokenDelta):
+                p.text += ev.text
+                if not p.mode and p.text.strip():
+                    p.mode = "hold" if p.text.lstrip().startswith(_RAW_JSON_START) else "say"
+                    ev = TokenDelta(p.text) if p.mode == "say" else ev  # catch up on leading blanks
+                if p.mode == "say":
+                    st.spoke = st.spoke or bool(ev.text.strip())
+                    yield TextDelta(ev.text)
+            elif isinstance(ev, ToolCallRequest) and not st.acted:
+                p.calls.append(ev)
+
+    def _after(self, st: _State) -> list[ReplyEvent] | None:
+        """Closing events once a tool round ended the reply, or None to ask the model again."""
+        if st.acted and st.spoke:
+            return []  # speak then act: the line is already said
+        if st.transferring:  # the model only called the tool: a fixed short line, no second model call
+            return [TextDelta(self._agent.transfer_line)]
+        return None
+
+    def _settle(self, p: _Pass, st: _State, request: ReplyRequest) -> tuple[list[ReplyEvent], str]:
+        """After the stream: events to send, then "go" run the calls, "retry" next round, "stop" end."""
+        events: list[ReplyEvent] = []
+        if p.mode == "hold":
+            events, flow = self._held(p, st)
+            if flow != "next":
+                return events, flow
+        if self._filter(p, st, request):
+            return events, "retry"
+        return events, "go" if p.calls else "stop"
+
+    def _held(self, p: _Pass, st: _State) -> tuple[list[ReplyEvent], str]:
+        """Settle held raw-JSON-like text. Flow: "next" go on, "retry" next round, "stop" end the reply."""
+        parsed = _text_tool_calls(p.text)
+        if parsed is None:  # not a tool call after all: say it
+            st.spoke = True
+            return [TextDelta(p.text)], "next"
+        p.text = ""
+        if not st.acted and not st.tools_off:
+            p.calls = [
+                ToolCallRequest(f"text-{i}", n, args)
+                for i, (n, args) in enumerate(parsed)
+                if n in self._tools
+            ]
+        if p.calls:
+            return [], "next"
+        # unknown tool or tools off: never speak it, ask once more in words only
+        log_event(self._log, "reason", reason=_TEXT_TOOL_REASON, call_id=self._call_id)
+        if st.reasked:
+            return [TextDelta(self._agent.fallback_line)], "stop"
+        st.reasked = st.tools_off = True
+        return [], "retry"
+
+    def _filter(self, p: _Pass, st: _State, request: ReplyRequest) -> bool:
+        """Drop blocked calls. True means re-ask in words only."""
+        kept = [c for c in p.calls if self._allowed(c, request)]
+        if len(kept) < len(p.calls):  # a small model invented an argument: ignore the call
+            p.calls = kept
+            if not p.calls and not p.text.strip():
+                st.tools_off = True  # re-ask in words only
+                return True
+        return False
+
+    async def _exec(
+        self, p: _Pass, messages: list[dict[str, Any]], st: _State, request: ReplyRequest
+    ) -> AsyncIterator[ReplyEvent]:
+        messages.append({"role": "assistant", "content": p.text, "tool_calls": [_wire(c) for c in p.calls]})
+        for call in p.calls:
+            yield ToolStarted(call.name, call.call_id)
+            ok, result, action = await self._run(call, request)
+            if ok and call.name == END_TOOL and (line := self._agent.emergency_line) and line in p.text:
+                log_reason(self._log, Reason.EMERGENCY, call_id=self._call_id, tool=call.name)
+            if action is not None:
+                st.acted = True
+                st.transferring = st.transferring or action.kind == "transfer"
+                yield action
+            yield ToolFinished(call.name, call.call_id, ok, result)
+            messages.append({"role": "tool", "content": result, "tool_name": call.name})
+        end = self._after(st)
+        if end is not None:
+            st.done = True
+            for ev in end:
+                yield ev
 
     def _allowed(self, call: ToolCallRequest, request: ReplyRequest) -> bool:
         why = self._blocked(call, request)
