@@ -60,7 +60,7 @@ async def test_unknown_tool_json_is_dropped_then_reasked_without_tools(raw: str)
         [[TokenDelta(raw[:10]), TokenDelta(raw[10:])], "We open at nine."], "Saturday hours?"
     )
     assert _spoken(events) == "We open at nine. "
-    assert llm.tools_seen[0] and llm.tools_seen[1] == []
+    assert llm.tools_seen[0] == [] and llm.tools_seen[1] == []
 
 
 async def test_unknown_tool_json_twice_speaks_the_fallback_line_and_logs_reason(

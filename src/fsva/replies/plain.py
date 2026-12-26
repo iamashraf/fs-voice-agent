@@ -74,7 +74,11 @@ class PlainReplyEngine:
     async def reply(self, request: ReplyRequest) -> AsyncIterator[ReplyEvent]:
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._agent.instructions}]
         messages += wrap_callers({"role": m.role, "content": m.content} for m in request.history)
-        schemas = [t.schema() for t in self._tools.values()]
+        last = next((m.content for m in reversed(request.history) if m.role == "user"), "")
+        # offer only tools whose when= matches: a blocked call would cost a second LLM round
+        schemas = [
+            t.schema() for t in self._tools.values() if not t.when or re.search(t.when, last, re.IGNORECASE)
+        ]
         spoke = False
         acted = False
         transferring = False

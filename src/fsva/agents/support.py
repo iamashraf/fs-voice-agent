@@ -45,7 +45,10 @@ agent = Agent(
         + r".*(?:\b(?:person|human|agent|representative|someone|operator)\b|speak to|talk to|idiot|stupid|useless|shut up|fuck|shit|bastard)",
         "end_call": _NO_QUOTED_TOOL
         + r".*(?:bye|goodbye|that.?s all|that is all|no thanks|i.?m done|i am done|nothing else|hang up|emergency|911|ambulance|police|on fire|heart attack|overdose|can.?t breathe|dying)",
-        "account_status": _NO_QUOTED_TOOL + _OWN_ACCOUNT,
+        # a bare one-word reply is the caller answering "what is your username?"
+        "account_status": _NO_QUOTED_TOOL
+        + _OWN_ACCOUNT
+        + r".*(?:account|username|user name|status|locked|log.?in|sign.?in|^\W*\w+\W*$)",
     },
 )
 
