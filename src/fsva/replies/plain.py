@@ -75,6 +75,28 @@ class PlainReplyEngine:
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._agent.instructions}]
         messages += wrap_callers({"role": m.role, "content": m.content} for m in request.history)
         last = next((m.content for m in reversed(request.history) if m.role == "user"), "")
+        a = self._agent
+        if a.emergency_when and a.emergency_line and re.search(a.emergency_when, last, re.IGNORECASE):
+            log_reason(self._log, Reason.EMERGENCY, call_id=self._call_id, tool=END_TOOL)
+            yield TextDelta(a.emergency_line)
+            for fx in _fixed(END_TOOL, CallAction("hangup")):
+                yield fx
+            return
+        if a.abuse_when and a.abuse_warning_line and re.search(a.abuse_when, last, re.IGNORECASE):
+            # startswith, not ==: the stored text may end with [interrupted]
+            warned = any(
+                m.role == "assistant" and m.content.strip().startswith(a.abuse_warning_line)
+                for m in request.history
+            )
+            if not warned:
+                log_reason(self._log, Reason.ABUSE_WARNED, call_id=self._call_id)
+                yield TextDelta(a.abuse_warning_line)
+                return
+            if dest := a.destination(None):
+                yield TextDelta(a.transfer_line)
+                for fx in _fixed(TRANSFER_TOOL, CallAction("transfer", dest)):
+                    yield fx
+                return
         # offer only tools whose when= matches: a blocked call would cost a second LLM round
         schemas = [
             t.schema() for t in self._tools.values() if not t.when or re.search(t.when, last, re.IGNORECASE)
@@ -187,6 +209,11 @@ class PlainReplyEngine:
             return False, f"error: {call.name} timed out; tell the caller it is not available right now", None
         except Exception as e:  # tool bugs or bad arguments: the model tells the caller
             return False, f"error: {call.name} failed ({type(e).__name__}); tell the caller", None
+
+
+def _fixed(tool: str, action: CallAction) -> list[ReplyEvent]:
+    """The events of a tool call the engine made itself, so evals and logs see it like a model call."""
+    return [ToolStarted(tool, "fixed"), action, ToolFinished(tool, "fixed", True, "ok")]
 
 
 def _wire(call: ToolCallRequest) -> dict[str, Any]:

@@ -20,6 +20,7 @@ class Reason(StrEnum):
     NO_CAPACITY = "NO_CAPACITY"  # the dispatcher answered 503: no worker has room
     TRANSFER = "TRANSFER"  # the agent handed the call to a person
     EMERGENCY = "EMERGENCY"  # the agent said the emergency line and ended the call
+    ABUSE_WARNED = "ABUSE_WARNED"  # the caller was abusive: the agent gave its one fixed warning
 
 
 def log_reason(log: logging.Logger, reason: Reason, **fields: Any) -> None:

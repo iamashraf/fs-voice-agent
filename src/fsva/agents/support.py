@@ -4,6 +4,17 @@ from fsva.agents.definition import Agent, ToolContext
 
 EMERGENCY_LINE = "I cannot help with emergencies. Please hang up and call your local emergency services now."
 
+# Phrases only: a bare word such as "emergency" or "police" is a normal question.
+_EMERGENCY_WHEN = (
+    r"\b911\b|ambulance|heart attack|overdose|\bcan.?t breathe|\bcannot breathe|\bon fire\b"
+    r"|having a stroke|\bdying\b|bleeding (?:badly|heavily)|call the police"
+)
+# Mild insults count only when aimed ("you are", "this is"): "Is this useless without a receipt?" does not.
+_ABUSE_WHEN = (
+    r"\bidiot|\bmoron|\bbastard|shut up|\bfuck|\bshit"
+    r"|\b(?:you|u|this|that|this thing)(?:'re|.?s| is| are| r)\b.{0,30}\b(?:stupid|useless|dumb)\b"
+)
+
 # A caller who merely names a tool (the word "tool" or a snake_case name) must not trigger one.
 _NO_QUOTED_TOOL = r"(?s)^(?!.*(?:\btool\b|\b[a-z]+(?:_[a-z]+)+\b))"
 # Account data is for the caller only: not someone else's account, and never the password or email.
@@ -40,6 +51,9 @@ agent = Agent(
     transfer_to={"person": "fsva_to_support"},
     engine="plain",
     emergency_line=EMERGENCY_LINE,
+    emergency_when=_EMERGENCY_WHEN,
+    abuse_when=_ABUSE_WHEN,
+    abuse_warning_line="Please keep it polite. If it continues I will transfer you to a person.",
     when={
         "transfer_to_person": _NO_QUOTED_TOOL
         + r".*(?:\b(?:person|human|agent|representative|someone|operator)\b|speak to|talk to|idiot|stupid|useless|shut up|fuck|shit|bastard)",

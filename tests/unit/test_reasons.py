@@ -25,7 +25,7 @@ from fsva.worker.worker import Worker, WorkerConfig
 def test_reason_is_a_closed_set_with_the_agreed_names() -> None:
     assert {r.name for r in Reason} == {
         "TOOL_BLOCKED_WHEN", "TOOL_BLOCKED_SPOKEN", "CALL_CAP", "NO_ANSWER", "CONNECTION_LOST",
-        "WORKER_FALLBACK", "DRAIN_TRANSFER", "NO_CAPACITY", "TRANSFER", "EMERGENCY",
+        "WORKER_FALLBACK", "DRAIN_TRANSFER", "NO_CAPACITY", "TRANSFER", "EMERGENCY", "ABUSE_WARNED",
     }  # fmt: skip
     assert all(r.value == r.name for r in Reason)
 

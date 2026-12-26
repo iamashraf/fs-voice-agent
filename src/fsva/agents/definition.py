@@ -84,6 +84,9 @@ class Agent:
         transfer_line: str = TRANSFER_LINE,
         emergency_line: str | None = None,
         fallback_line: str = FALLBACK_LINE_DEFAULT,
+        emergency_when: str | None = None,
+        abuse_when: str | None = None,
+        abuse_warning_line: str | None = None,
     ):
         self.name = name
         self.instructions = f"{instructions}\n{UNTRUSTED_PREAMBLE}"
@@ -96,6 +99,13 @@ class Agent:
         self.emergency_line = (
             emergency_line  # if the model says it and calls end_call, the engine logs EMERGENCY
         )
+        self.emergency_when = (
+            emergency_when  # regex on the latest caller message: say emergency_line and hang up, no LLM
+        )
+        self.abuse_when = (
+            abuse_when  # regex: first match gets abuse_warning_line, a later one transfers, no LLM
+        )
+        self.abuse_warning_line = abuse_warning_line
         self.fallback_line = fallback_line  # said when the model writes a tool call as text twice
         self.when = dict(when or {})  # tool name -> regex on the latest caller message
         self._tools: dict[str, ToolSpec] = {}
