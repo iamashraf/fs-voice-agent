@@ -27,8 +27,8 @@ def row(name: str, ok: bool, detail: str = "") -> bool:
 
 
 def engine() -> str:
-    for e in ("podman", "docker"):
-        if shutil.which(e):
+    for e in (os.environ.get("FSVA_ENGINE"), "podman", "docker"):
+        if e and shutil.which(e):
             return e
     sys.exit("neither podman nor docker found")
 

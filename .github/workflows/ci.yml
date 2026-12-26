@@ -60,3 +60,5 @@ jobs:
         with:
           enable-cache: true
       - run: make verify-live
+        env:
+          FSVA_ENGINE: docker
