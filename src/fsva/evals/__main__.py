@@ -67,13 +67,19 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-async def unload_model(url: str, model: str) -> None:
-    """Ask Ollama to drop `model` now, so the judge does not push another resident model out."""
-    async with (
-        aiohttp.ClientSession() as s,
-        s.post(f"{url}/api/generate", json={"model": model, "keep_alive": 0}) as r,
-    ):
-        r.raise_for_status()
+async def unload_model(url: str, model: str, poll_s: float = 1.0, wait_s: float = 60.0) -> None:
+    """Ask Ollama to drop `model`, then wait until it leaves /api/ps, so the judge never loads next to it."""
+    async with aiohttp.ClientSession() as s:
+        async with s.post(f"{url}/api/generate", json={"model": model, "keep_alive": 0}) as r:
+            r.raise_for_status()
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            async with s.get(f"{url}/api/ps") as r:
+                r.raise_for_status()
+                if model not in [m["name"] for m in (await r.json()).get("models", [])]:
+                    return
+            await asyncio.sleep(poll_s)
+    raise TimeoutError(f"{model} still loaded after {wait_s:.0f}s")
 
 
 def _phase(name: str, t0: float) -> None:
