@@ -136,7 +136,7 @@ uv run python tools/sip_call.py --scenario ask --wav q.wav --save agent.wav --re
 
 ### Measured on real models
 
-**2026-12-26, current build.** One 7-turn `ask` call through Kamailio, same hardware and models. Median speech end to first audio 1.82 s, max 2.69 s. Stage medians: speech to text 0.70 s, LLM first token 0.84 s. The engine offers the model only the tools whose `when=` matches the caller's line, so no blocked tool call costs a second model round. Before that change the same kind of call measured a median of 2.41 s (max 3.35 s). Raw numbers: `turn` events in the worker log.
+**2026-12-26, current build.** One 7-turn `ask` call through Kamailio, same hardware and models. Median speech end to first audio 1.81 s, max 2.16 s. Stage medians: speech to text 0.69 s, LLM first token 0.80 s. The engine offers the model only the tools whose `when=` matches the caller's line, so no blocked tool call costs a second model round. Before that change the same kind of call measured a median of 2.41 s (max 3.35 s). Raw numbers: `turn` events in the worker log.
 
 **2026-12-24, earlier build with a shorter prompt.**
 

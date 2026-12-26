@@ -23,13 +23,13 @@ The first 4 of 7 turns of a recorded call on 2026-12-26 (llama3.1:8b, Whisper ba
 
 ```text
 caller  What time do you open on Saturday?
-agent   [1823 ms] We open at 9 a.m. on Saturday.
+agent   [1806 ms] We open at 9 a.m. on Saturday.
 caller  And are you open on Sunday too?
-agent   [1828 ms] No, we're closed on Sundays.
+agent   [1611 ms] No, we're closed on Sunday.
 caller  Where is your store located?
-agent   [2689 ms] Our store is located at 12 example street in Springfield.
+agent   [2164 ms] Our store is located at 12 example street in Springfield.
 caller  What is your return policy?
-agent   [1585 ms] You can return items within 30 days with a receipt.
+agent   [2145 ms] You can return an item within 30 days with a receipt.
 ```
 
 ### Follow one call across the hops
@@ -104,7 +104,7 @@ Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 | `make verify` | 343 tests pass, `ruff` and `mypy --strict` clean |
 | `make verify-live` | 20 of 20 checks pass on fake providers |
 | Real SIP calls | A 7-turn call, 14 single-question calls (facts, an unknown question, an injection, abuse, an emergency, a transfer, a barge-in) and 5 safety re-runs on 2026-12-26, all through Kamailio. A hangup on goodbye |
-| Speech end to first audio | Median 1.8 s, max 2.7 s over 7 turns of one call. 14 single-question calls: 1.6 to 4.5 s, median 2.1 s. An earlier build measured 2.04 s with a shorter prompt |
+| Speech end to first audio | Median 1.8 s, max 2.2 s over 7 turns of one call. 14 single-question calls: 1.7 to 3.7 s, median 2.1 s. An earlier build measured 2.04 s with a shorter prompt |
 | Fallback, worker killed mid-call | About 3 s |
 
 Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whisper base.en, llama3.1:8b, Kokoro v1.0, model already loaded. Two calls on one machine. Stage times: [docs/real-call.md](docs/real-call.md#measured-on-real-models).
