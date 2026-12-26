@@ -45,7 +45,9 @@ class ToolSpec:
         }
 
 
-def spec_from_function(fn: ToolFn, timeout_s: float, spoken: tuple[str, ...] = ()) -> ToolSpec:
+def spec_from_function(
+    fn: ToolFn, timeout_s: float, spoken: tuple[str, ...] = (), when: str | None = None
+) -> ToolSpec:
     """Name, docstring and type hints become what the model sees. First parameter is the ToolContext."""
     hints = get_type_hints(fn)
     params = list(inspect.signature(fn).parameters.values())[1:]
@@ -58,12 +60,14 @@ def spec_from_function(fn: ToolFn, timeout_s: float, spoken: tuple[str, ...] = (
         fn=fn,
         timeout_s=timeout_s,
         spoken=spoken,
+        when=when,
     )
 
 
 TRANSFER_TOOL = "transfer_to_person"
 END_TOOL = "end_call"
 TRANSFER_LINE = "Sure, I'll transfer you to a person now."
+FALLBACK_LINE_DEFAULT = "Sorry, I did not catch that. Could you say it again?"
 
 
 class Agent:
@@ -79,6 +83,7 @@ class Agent:
         when: Mapping[str, str] | None = None,
         transfer_line: str = TRANSFER_LINE,
         emergency_line: str | None = None,
+        fallback_line: str = FALLBACK_LINE_DEFAULT,
     ):
         self.name = name
         self.instructions = f"{instructions}\n{UNTRUSTED_PREAMBLE}"
@@ -91,7 +96,8 @@ class Agent:
         self.emergency_line = (
             emergency_line  # if the model says it and calls end_call, the engine logs EMERGENCY
         )
-        self.when = dict(when or {})  # built-in tool name -> regex on the latest caller message
+        self.fallback_line = fallback_line  # said when the model writes a tool call as text twice
+        self.when = dict(when or {})  # tool name -> regex on the latest caller message
         self._tools: dict[str, ToolSpec] = {}
 
     @property
@@ -101,7 +107,7 @@ class Agent:
 
     def tool(self, timeout_s: float = 5.0, spoken: tuple[str, ...] = ()) -> Callable[[ToolFn], ToolFn]:
         def register(fn: ToolFn) -> ToolFn:
-            self._tools[fn.__name__] = spec_from_function(fn, timeout_s, spoken)
+            self._tools[fn.__name__] = spec_from_function(fn, timeout_s, spoken, self.when.get(fn.__name__))
             return fn
 
         return register

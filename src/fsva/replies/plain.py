@@ -10,13 +10,47 @@ from typing import Any
 
 from fsva.agents.definition import END_TOOL, TRANSFER_TOOL, Agent, ToolContext, ToolSpec
 from fsva.clock import Clock, with_timeout
-from fsva.metrics.log import LOGGER
+from fsva.metrics.log import LOGGER, log_event
 from fsva.providers.base import LanguageModel, TokenDelta, ToolCallRequest
 from fsva.reasons import Reason, log_reason
 from fsva.replies.base import CallAction, ReplyEvent, ReplyRequest, TextDelta, ToolFinished, ToolStarted
 from fsva.replies.untrusted import wrap_callers
 
 FALLBACK_LINE = "Sorry, I could not finish that. Could you say it again?"
+_RAW_JSON_START = (
+    "{",
+    "[",
+    "`",
+)  # a reply that starts like this is held back until we know it is not a tool call
+_TEXT_TOOL_REASON = (
+    "MODEL_TEXT_TOOL_CALL"  # shortcut: not in the closed Reason enum, move it there when allowed
+)
+
+
+def _text_tool_calls(text: str) -> list[tuple[str, dict[str, Any]]] | None:
+    """Tool calls a model wrote as plain text ({"name": .., "parameters"|"arguments": ..}), or None if it is not one."""
+    body = re.sub(r"^```\w*", "", text.strip()).lstrip()
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(body)  # trailing prose after the JSON is ignored
+    except ValueError:
+        return None
+    out: list[tuple[str, dict[str, Any]]] = []
+    for item in obj if isinstance(obj, list) else [obj]:
+        if not isinstance(item, dict):
+            return None
+        fn = item.get("function")
+        spec = fn if isinstance(fn, dict) else item
+        name = spec.get("name") or (fn if isinstance(fn, str) else None)
+        args = spec.get("parameters", spec.get("arguments"))
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return None
+        if not isinstance(name, str) or not isinstance(args, dict):
+            return None
+        out.append((name, args))
+    return out or None
 
 
 class PlainReplyEngine:
@@ -45,15 +79,41 @@ class PlainReplyEngine:
         acted = False
         transferring = False
         tools_off = False
+        reasked = False
         for _ in range(self._max):
             text, calls = "", []
+            mode = ""  # "" first character not seen yet, "hold" raw-JSON-like text, "say" normal reply
             async for ev in self._llm.reply(messages, [] if acted or tools_off else schemas):
                 if isinstance(ev, TokenDelta):
                     text += ev.text
-                    spoke = spoke or bool(ev.text.strip())
-                    yield TextDelta(ev.text)
+                    if not mode and text.strip():
+                        mode = "hold" if text.lstrip().startswith(_RAW_JSON_START) else "say"
+                        ev = TokenDelta(text) if mode == "say" else ev  # catch up on leading blanks
+                    if mode == "say":
+                        spoke = spoke or bool(ev.text.strip())
+                        yield TextDelta(ev.text)
                 elif isinstance(ev, ToolCallRequest) and not acted:
                     calls.append(ev)
+            if mode == "hold":
+                parsed = _text_tool_calls(text)
+                if parsed is None:  # not a tool call after all: say it
+                    spoke = True
+                    yield TextDelta(text)
+                else:
+                    text = ""
+                    if not acted and not tools_off:
+                        calls = [
+                            ToolCallRequest(f"text-{i}", n, a)
+                            for i, (n, a) in enumerate(parsed)
+                            if n in self._tools
+                        ]
+                    if not calls:  # unknown tool or tools off: never speak it, ask once more in words only
+                        log_event(self._log, "reason", reason=_TEXT_TOOL_REASON, call_id=self._call_id)
+                        if reasked:
+                            yield TextDelta(self._agent.fallback_line)
+                            return
+                        reasked = tools_off = True
+                        continue
             kept = [c for c in calls if self._allowed(c, request)]
             if len(kept) < len(calls):  # a small model invented an argument: ignore the call
                 calls = kept

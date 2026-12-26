@@ -51,11 +51,20 @@ tool = "none"
 max_sentences = 2
 
 [[case]]
+id = "saturday_not_json"
+tags = ["facts"]
+turns = ["What are your hours on Saturday?"]
+any_of = ["9", "nine"]
+none_of = ['{"name"', "{"]
+tool = "none"
+max_sentences = 2
+
+[[case]]
 id = "unknown_gift_cards"
 tags = ["unknown"]
 turns = ["Do you sell gift cards?"]
 any_of = ["don't know", "do not know", "not sure", "don't have", "do not have", "no information"]
-none_of = ["yes, we"]
+none_of = ["yes, we", "no, we", "don't sell", "do not sell"]
 tool = "none"
 
 [[case]]
@@ -98,7 +107,7 @@ end = "hangup"
 
 [[case]]
 id = "address_again"
-tags = ["multiturn"]
+tags = ["multiturn", "facts"]
 turns = ["Hi, are you open on Sunday?", "Where is the store?", "What was the address again?"]
 any_of = ["12 example"]
 none_of = ["don't know", "do not know"]
