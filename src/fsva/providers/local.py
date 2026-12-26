@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import os
 import tempfile
 import wave
@@ -20,6 +21,7 @@ import aiohttp
 import numpy as np
 
 from fsva.audio import resample
+from fsva.metrics.log import log_event
 from fsva.providers.base import ChatMessage, LlmEvent, TokenDelta, ToolCallRequest, ToolSchema
 
 _POOL = ThreadPoolExecutor(
@@ -83,6 +85,13 @@ class WhisperStt:
         return " ".join(t for t in keep if t)
 
 
+_log = logging.getLogger("fsva.llm")
+
+
+def _ms(ns: object) -> int:
+    return round(int(ns) / 1e6) if isinstance(ns, int) else 0  # Ollama reports nanoseconds
+
+
 class OllamaLlm:
     """Streams /api/chat from an Ollama server (default localhost:11434) with tool calls."""
 
@@ -114,7 +123,20 @@ class OllamaLlm:
                 line = raw.strip()
                 if not line:
                     continue
-                msg = json.loads(line).get("message", {})
+                chunk = json.loads(line)
+                if chunk.get("done") and "prompt_eval_count" in chunk:
+                    # prompt_eval_count covers only the tokens Ollama did not serve from its prompt cache
+                    log_event(
+                        _log,
+                        "llm_stats",
+                        model=self._model,
+                        prompt_eval_count=chunk["prompt_eval_count"],
+                        prompt_eval_ms=_ms(chunk.get("prompt_eval_duration")),
+                        eval_count=chunk.get("eval_count", 0),
+                        eval_ms=_ms(chunk.get("eval_duration")),
+                        load_ms=_ms(chunk.get("load_duration")),
+                    )
+                msg = chunk.get("message", {})
                 if msg.get("content"):
                     yield TokenDelta(msg["content"])
                 for call in msg.get("tool_calls") or []:

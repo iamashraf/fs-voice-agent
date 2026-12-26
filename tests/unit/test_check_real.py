@@ -15,7 +15,7 @@ def _run(
     files: tuple[str, ...] = MODELS,
     tools: tuple[str, ...] = ("podman", "uv", "ollama"),
     model: str | None = None,
-):
+) -> subprocess.CompletedProcess[str]:
     (tmp / "scripts").mkdir()
     shutil.copy(SCRIPT, tmp / "scripts" / "check_real.sh")
     (tmp / "models").mkdir()
