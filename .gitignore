@@ -12,7 +12,6 @@ logs/
 *.bin
 .ruff_cache/
 
-# design notes stay local
 evals/out/
 docs/decisions/
 .archify/

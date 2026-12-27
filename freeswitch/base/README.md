@@ -1,4 +1,4 @@
-# fs-stack: shared FreeSWITCH base image
+# FreeSWITCH base image
 
 FreeSWITCH 1.11.5 on Debian 12, built from pinned commits, for layers that add their own module and config.
 The image holds the toolchain and headers, so a layer compiles its module inside it. It ships no config and no secrets.

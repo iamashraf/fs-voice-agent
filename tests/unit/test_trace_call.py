@@ -20,7 +20,7 @@ spec.loader.exec_module(tc)
 
 UUID = "174fe5a2-ea4b-46cb-aff6-2b6f95e5c356"
 CID = "abc123@127.0.0.1"
-KAM = f"2026-12-25T11:35:51.050000000-06:00  2(4) INFO: <script>: INVITE sip:5000@127.0.0.1:5060 from 172.29.77.250 callid={CID}\n"
+KAM = f"2026-12-25T18:35:51.050000000+01:00  2(4) INFO: <script>: INVITE sip:5000@127.0.0.1:5060 from 172.29.77.250 callid={CID}\n"
 FS = (
     f"2026-12-25 17:35:51.060000 81.10% [INFO] switch_cpp.cpp:1466 fsva_place {UUID} sip_call_id={CID}\n"
     f"2026-12-25 17:35:51.165351 81.10% [INFO] switch_cpp.cpp:1466 fsva_place {UUID} connected to worker w1\n"
@@ -62,7 +62,7 @@ def test_events_are_in_time_order_and_noise_lines_are_ignored() -> None:
 
 def test_kamailio_timestamp_offset_is_honoured() -> None:
     first, second = tc.trace(LOGS, UUID)[:2]
-    assert first.hop == "kamailio" and 0 < second.ts - first.ts < 0.1  # 11:35:51.05-06:00 is 17:35:51.05Z
+    assert first.hop == "kamailio" and 0 < second.ts - first.ts < 0.1  # 18:35:51.05+01:00 is 17:35:51.05Z
 
 
 def test_kamailio_log_read_late_still_sorts_before_the_placement_it_caused() -> None:

@@ -2,7 +2,7 @@
 
     uv run python tools/trace_call.py <sip-call-id or call uuid>            # reads podman logs
     uv run python tools/trace_call.py <id> --logs demo/raw                  # reads saved <hop>.log files
-    uv run python tools/trace_call.py <id> --otlp http://host:4318          # also POST the trace (OTLP/HTTP JSON)
+    uv run python tools/trace_call.py <id> --otlp http://localhost:4318          # also POST the trace (OTLP/HTTP JSON)
 
 The SIP Call-ID ties Kamailio to FreeSWITCH. The FreeSWITCH call uuid ties FreeSWITCH to the dispatcher
 and the worker. Kamailio and FreeSWITCH lines have no epoch field, so their clocks are read as UTC.
