@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import os
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, get_type_hints
@@ -73,14 +74,22 @@ TRANSFER_TARGET_DEFAULT = "fsva_to_support"
 FALLBACK_LINE_DEFAULT = "Sorry, I did not catch that. Could you say it again?"
 
 
+def _target(var: str, default: str) -> str:
+    """A dialplan extension from the environment: one token of letters, digits and underscores."""
+    value = os.environ.get(var, default)
+    if not re.fullmatch(r"[A-Za-z0-9_]+", value):
+        raise SystemExit(f"{var}: must be non-empty, letters, digits and underscores only")
+    return value
+
+
 def transfer_target() -> str:
     """Dialplan extension for the human transfer; FSVA_TRANSFER_TARGET overrides it."""
-    return os.environ.get("FSVA_TRANSFER_TARGET", TRANSFER_TARGET_DEFAULT)
+    return _target("FSVA_TRANSFER_TARGET", TRANSFER_TARGET_DEFAULT)
 
 
 def fallback_target() -> str:
     """Dialplan extension for the safe fallback; FSVA_FALLBACK_TARGET overrides it."""
-    return os.environ.get("FSVA_FALLBACK_TARGET", FALLBACK_TARGET_DEFAULT)
+    return _target("FSVA_FALLBACK_TARGET", FALLBACK_TARGET_DEFAULT)
 
 
 class Agent:
