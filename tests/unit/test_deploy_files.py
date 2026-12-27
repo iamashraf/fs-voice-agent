@@ -75,7 +75,7 @@ def test_vendored_base_pins_freeswitch_1_11_5_and_applies_no_patch_by_default() 
     assert base.count("git apply") == 1  # inside build-fs, and only when it gets a patch file
     assert base.index("build-fs /opt/3248.patch") > base.index("AS fs-base-3248")  # optional target only
     fsva = (ROOT / "freeswitch" / "Containerfile").read_text()
-    assert "ARG FS_BASE=localhost/fs-base:1.11.5" in fsva
+    assert "ARG FS_BASE=localhost/fs-base:1.11.5-3248" in fsva
     assert "git apply" not in fsva and "COPY patches" not in fsva
     assert "d1f274832abc77b699171c2b237c9fdb786e8682" in fsva
 

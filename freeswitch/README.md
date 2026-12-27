@@ -15,7 +15,7 @@ scripts/init_env.sh && podman compose up -d --build     # builds fsva-freeswitch
 Image alone, for the live tests below:
 
 ```sh
-freeswitch/base/build.sh --if-missing   # shared base localhost/fs-base:1.11.5, see base/README.md
+freeswitch/base/build.sh --if-missing 3248   # shared base localhost/fs-base:1.11.5-3248, see base/README.md
 podman build --network=host -t fsva-freeswitch:1.11.5 -f freeswitch/Containerfile freeswitch
 ```
 
@@ -65,7 +65,7 @@ podman exec fsva-c1-freeswitch sh -c "fs_cli -p \"\$FSVA_ESL_PASSWORD\" -x 'orig
 | `scripts/fsva_place.lua` | Ext 5000: ask the dispatcher, start the stream, check it, retry once, fall back. |
 | `scripts/fsva_direct.lua` | Ext 5001: start the stream on `FSVA_WORKER_URL` with `FSVA_WORKER_TOKEN`, no dispatcher. |
 | `scripts/fsva_on_error.lua` | On `earshot::error` with reason `gave_up` for a connected call: transfer to fallback. |
-| `patches/` | The FreeSWITCH #3248 patch and its origin. Not applied now. The base has an optional `fs-base:1.11.5-3248` target with its own copy of the patch. |
+| `patches/` | The FreeSWITCH #3248 patch and its origin. The base build applies its own copy (target `fs-base-3248`, the default here). This copy is for reference. |
 
 ## Call flow
 
@@ -112,6 +112,6 @@ FreeSWITCH v1.11.4 (`signalwire/freeswitch@v1.11.4`):
 
 ## Not verified
 
-- The base is FreeSWITCH 1.11.5 without patch 3248, so the flush fix fsva had on 1.11.4 is gone for now: a media bug added on a live call can discard queued inbound RTP.
+- Patch 3248 comes from the shared base. The base build checks the patch sha256, and the patched core library differs from the unpatched one (sha256 of `libfreeswitch.so`, measured by another repo's build). The flush fix itself is not tested in this repo: its attach canary runs there. Drop the patch once upstream ships the fix.
 - A SIP phone from the host or LAN (needs published ports and `ext-sip-ip`/`ext-rtp-ip`).
 - `uuid_getvar` of an unset variable returns `_undef_` (`mod_commands.c:6263-6306`), so the hook treats anything but `connected` as not connected. Read in source, not seen live.

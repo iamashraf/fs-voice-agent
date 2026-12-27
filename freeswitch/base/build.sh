@@ -1,15 +1,14 @@
 #!/bin/sh
-# Build localhost/fs-base:1.11.5. Pass 3248 to build localhost/fs-base:1.11.5-3248 as well.
-# Pass --if-missing to skip the build when localhost/fs-base:1.11.5 already exists.
-# ENGINE=docker works too. --format docker keeps the HEALTHCHECK.
+# Build a shared base image. No argument: localhost/fs-base:1.11.5. Argument 3248: localhost/fs-base:1.11.5-3248.
+# Pass --if-missing first to skip the build when that tag already exists.
+# ENGINE=docker works too. Podman needs --format docker to keep the HEALTHCHECK.
 set -eu
 cd "$(dirname "$0")"
 E=${ENGINE:-podman}
-if [ "${1:-}" = --if-missing ]; then
-  "$E" image inspect localhost/fs-base:1.11.5 >/dev/null 2>&1 && exit 0
-  shift
-fi
-"$E" build --format docker --target fs-base -t localhost/fs-base:1.11.5 .
-if [ "${1:-}" = 3248 ]; then
-  "$E" build --format docker --target fs-base-3248 -t localhost/fs-base:1.11.5-3248 .
-fi
+FMT=
+[ "$E" = podman ] && FMT="--format docker"
+IF_MISSING=
+if [ "${1:-}" = --if-missing ]; then IF_MISSING=1; shift; fi
+if [ "${1:-}" = 3248 ]; then TAG=1.11.5-3248; TARGET=fs-base-3248; else TAG=1.11.5; TARGET=fs-base; fi
+if [ -n "$IF_MISSING" ] && "$E" image inspect "localhost/fs-base:$TAG" >/dev/null 2>&1; then exit 0; fi
+"$E" build $FMT --target "$TARGET" -t "localhost/fs-base:$TAG" .

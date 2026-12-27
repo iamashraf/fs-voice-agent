@@ -48,9 +48,9 @@ check-real:
 env:
 	scripts/init_env.sh
 
-# Shared FreeSWITCH base (vendored in freeswitch/base). Builds only when localhost/fs-base:1.11.5 is absent.
+# Shared FreeSWITCH base (vendored in freeswitch/base). Builds only when localhost/fs-base:1.11.5-3248 is absent.
 base:
-	freeswitch/base/build.sh --if-missing
+	freeswitch/base/build.sh --if-missing 3248
 
 up: env base
 	podman compose up -d --build

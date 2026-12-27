@@ -4,8 +4,8 @@
 #
 #   freeswitch/base/build.sh --if-missing && podman build -t fsva-freeswitch:1.11.5 -f freeswitch/Containerfile freeswitch
 #
-# Known limit: the base is built WITHOUT FreeSWITCH patch 3248, so a media bug added on a live call can still
-# discard queued inbound RTP (the flush fix fsva had on 1.11.4). Use FS_BASE=localhost/fs-base:1.11.5-3248 for it.
+# Base: fs-base:1.11.5-3248 is FreeSWITCH 1.11.5 plus patch 3248 (a media bug added on a live call no longer discards
+# queued inbound RTP). Drop the patch once upstream ships it. FS_BASE=localhost/fs-base:1.11.5 builds without it.
 #
 # DEBIAN must be the base's Debian (same digest, see base/Containerfile) so the runtime libraries match.
 #
@@ -15,7 +15,7 @@
 # DL4006: the only pipes feed grep -q from git ls-remote; an empty or failed listing still fails the RUN.
 # SC2016: the fetch helper is written with a literal $1, $2 and $3 on purpose.
 ARG DEBIAN=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
-ARG FS_BASE=localhost/fs-base:1.11.5
+ARG FS_BASE=localhost/fs-base:1.11.5-3248
 
 FROM ${FS_BASE} AS fsbase
 # Full commit ids, so git verifies what it fetches.
