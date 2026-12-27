@@ -15,13 +15,14 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from fsva.agents.definition import TRANSFER_TOOL, Agent
+from fsva.agents.definition import Agent
 from fsva.audio import frame_bytes, ms_bytes, pcm_ms, rms_dbfs
 from fsva.clock import Clock
 from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
 from fsva.reasons import Reason, log_reason
+from fsva.replies.actions import ACTIONS, ActionSpec
 from fsva.replies.base import (
     CallAction,
     Message,
@@ -639,20 +640,16 @@ class Session:
         log_event(
             self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=action.destination
         )
-        if action.kind == "transfer":
-            if action.destination == self.agent.fallback:
-                log_reason(self._log, Reason.WORKER_FALLBACK, call_id=self.call_id)
-            else:
-                log_reason(self._log, Reason.TRANSFER, call_id=self.call_id, tool=TRANSFER_TOOL)
+        spec: ActionSpec | None = None  # stays None for an unknown kind: handled as a failed action
         try:
-            if action.kind == "transfer":
-                await self.control.transfer(action.destination or self.agent.fallback)
-                self._closing_reason = EndReason.TRANSFERRED
-            else:
-                await self.control.hangup()
+            spec = ACTIONS.get(action.kind)
+            if why := spec.reason(action, self.agent):
+                log_reason(self._log, why[0], call_id=self.call_id, **why[1])
+            await spec.run(self.control, action.destination, self.agent)
+            self._closing_reason = EndReason(spec.end_reason or self._closing_reason.value)
         except Exception as e:
             log_event(self._log, "call_action_failed", call_id=self.call_id, error=repr(e))
-            if action.kind == "transfer":  # refused: do not strand the caller
+            if spec and spec.on_refused_speak_goodbye:  # refused: do not strand the caller
                 self._speak_fixed(self.s.goodbye, CallAction("hangup"), forced=True)
                 return
         self._timers.set("close_wait", self.s.close_wait_s)

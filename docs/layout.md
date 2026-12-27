@@ -35,6 +35,7 @@ Add by registering a name, not by editing the core. A plugin module registers on
 | Reply engine | `ENGINES.register(name, ctor)` | `src/fsva/worker/factory.py` | `Agent(engine=name)` |
 | STT, LLM, TTS, VAD | `STT`, `LLM`, `TTS`, `VAD` `.register(name, env_to_factory)` | `src/fsva/worker/factory.py` | `FSVA_STT`, `FSVA_LLM`, `FSVA_TTS`, `FSVA_VAD` |
 | Transport | `TRANSPORTS.register(name, factory)`, factory returns a `Transport` | `src/fsva/worker/transports.py` | `FSVA_TRANSPORT` (default `earshot`) |
+| Call action | `ACTIONS.register(name, ActionSpec(run, ...))`; an engine yields `CallAction(name, destination)` | `src/fsva/replies/actions.py` | `CallAction.kind` |
 | Transfer and fallback target | set the variable | `src/fsva/agents/definition.py` | `FSVA_TRANSFER_TARGET`, `FSVA_FALLBACK_TARGET` |
 
 Notes:

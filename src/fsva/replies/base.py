@@ -41,7 +41,7 @@ class ToolFinished:
 
 @dataclass(frozen=True)
 class CallAction:
-    kind: Literal["transfer", "hangup"]
+    kind: str  # a name in fsva.replies.actions.ACTIONS
     destination: str | None = None
 
 

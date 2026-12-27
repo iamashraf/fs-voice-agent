@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
+import logging
 import sys
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
@@ -14,7 +16,7 @@ from fsva.agents.definition import Agent
 from fsva.clock import FakeClock, settle
 from fsva.providers.base import LanguageModel
 from fsva.providers.fakes import FakeLlm, FakeStt, FakeTts
-from fsva.replies.base import ReplyEvent, ReplyRequest, TextDelta
+from fsva.replies.base import CallAction, ReplyEvent, ReplyRequest, TextDelta
 from fsva.testing import speech_pcm
 from fsva.transport.base import CallEvent, CallInfo, Played
 
@@ -254,3 +256,67 @@ def test_transfer_and_fallback_targets_come_from_the_environment(monkeypatch: py
         monkeypatch.undo()
         importlib.reload(support)
     assert support.agent.destination("person") == "fsva_to_support"
+
+
+def _action_engine(kind: str) -> Any:
+    class _Eng:
+        async def reply(self, request: ReplyRequest) -> AsyncIterator[ReplyEvent]:
+            yield TextDelta("One moment. ")
+            yield CallAction(kind, "x")
+
+    return _Eng()
+
+
+async def _action_rig(monkeypatch: pytest.MonkeyPatch, kind: str) -> Any:
+    from fsva.testing import make_rig, test_agent
+    from fsva.worker.factory import ENGINES
+
+    _isolated(monkeypatch, ENGINES)
+    ENGINES.register("toy_act", lambda agent, llm, clock, call_id, logger: _action_engine(kind))
+    agent = copy.copy(test_agent())
+    agent.engine = "toy_act"
+    rig = await make_rig(texts={1: "hello"}, agent=agent)
+    await rig.advance(1.2)
+    rig.say(1, 800)
+    await rig.advance(6.0)
+    return rig
+
+
+async def test_a_registered_call_action_runs_and_closes_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fsva.replies.actions import ACTIONS, ActionSpec
+    from fsva.transport.base import EndReason
+
+    ran: list[str | None] = []
+
+    async def run(control: Any, destination: str | None, agent: Agent) -> None:
+        ran.append(destination)
+
+    _isolated(monkeypatch, ACTIONS)
+    ACTIONS.register("toy_hold", ActionSpec(run))
+    rig = await _action_rig(monkeypatch, "toy_hold")
+    assert ran == ["x"]
+    assert rig.task.result() is EndReason.HANGUP
+
+
+async def test_an_unregistered_call_action_is_logged_and_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from fsva.transport.base import EndReason
+
+    with caplog.at_level(logging.INFO):
+        rig = await _action_rig(monkeypatch, "no_such_action")
+    assert [r for r in caplog.records if getattr(r, "fsva_event", "") == "call_action_failed"]
+    assert rig.task.result() is EndReason.HANGUP
+
+
+async def test_a_failed_action_does_not_set_its_end_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fsva.replies.actions import ACTIONS, ActionSpec
+    from fsva.transport.base import EndReason
+
+    async def run(control: Any, destination: str | None, agent: Agent) -> None:
+        raise RuntimeError("refused")
+
+    _isolated(monkeypatch, ACTIONS)
+    ACTIONS.register("toy_fail", ActionSpec(run, end_reason="transferred"))
+    rig = await _action_rig(monkeypatch, "toy_fail")
+    assert rig.task.result() is EndReason.HANGUP
