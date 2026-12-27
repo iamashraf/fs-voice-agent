@@ -20,7 +20,7 @@ from fsva.agents.definition import Agent, fallback_target
 from fsva.clock import Clock, RealClock
 from fsva.dispatcher.auth import same_secret as _same
 from fsva.metrics.events import WorkerMetrics
-from fsva.metrics.log import LOGGER, log_event
+from fsva.metrics.log import LOGGER, failure, log_event
 from fsva.reasons import Reason, log_reason
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
@@ -162,7 +162,7 @@ class Worker:
 
     def _task_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:
-            self._log.error("call task failed", exc_info=exc)
+            log_event(self._log, "call_task_failed", **failure(exc))
 
     async def drain(self) -> None:
         """SIGTERM: take no new calls, wait up to drain_s, then hand the rest to the fallback."""

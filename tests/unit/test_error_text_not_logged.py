@@ -240,3 +240,43 @@ async def test_engine_failure_logs_and_reports_the_type_only(caplog: pytest.LogC
     f = await _failed(inbox)
     assert f.error == "CanaryError"
     _clean(caplog)
+
+
+async def _raises_canary() -> None:
+    raise CanaryError(CANARY)
+
+
+def _frames_clean(caplog: pytest.LogCaptureFixture, raiser: str) -> None:
+    _clean(caplog)
+    assert raiser in caplog.text  # frames: the raising function, file and line, no message
+
+
+async def test_session_crash_logs_type_and_frames_only(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    rig = await make_rig(replies=["hi"], texts={1: "x"})
+
+    async def crash_in_handle(_item: object) -> None:
+        raise CanaryError(CANARY)
+
+    rig.session._handle = crash_in_handle  # type: ignore[method-assign,assignment]
+    rig.say(1, 800)
+    await rig.advance(3.0)
+    _frames_clean(caplog, "crash_in_handle")
+
+
+async def test_session_task_failure_logs_type_and_frames_only(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    rig = await make_rig(replies=["hi"], texts={1: "x"})
+    rig.session._spawn(_raises_canary())
+    await settle()
+    _frames_clean(caplog, "_raises_canary")
+
+
+async def test_worker_call_task_failure_logs_type_and_frames_only(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO")
+    clock = FakeClock()
+    w = Worker(WorkerConfig(static_token="tok"), fake_providers(clock), clock=clock)
+    t = asyncio.ensure_future(_raises_canary())
+    await asyncio.wait([t])
+    w._task_done(t)
+    _frames_clean(caplog, "_raises_canary")

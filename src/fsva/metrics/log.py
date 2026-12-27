@@ -7,6 +7,7 @@ import logging
 import re
 import sys
 import time
+import traceback
 from typing import Any
 
 LOGGER = "fsva"
@@ -15,6 +16,11 @@ LOGGER = "fsva"
 def log_event(logger: logging.Logger, event: str, **fields: Any) -> None:
     line = json.dumps({"event": event, **fields}, default=str, separators=(",", ":"))
     logger.info(line, extra={"fsva_event": event, "fsva_fields": fields})  # extra: read by metrics.events
+
+
+def failure(e: BaseException) -> dict[str, str]:
+    """Log fields for a caught exception: type name and traceback frames only, never the message (it can carry URLs and headers)."""
+    return {"error": type(e).__name__, "frames": "".join(traceback.format_tb(e.__traceback__))}
 
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")

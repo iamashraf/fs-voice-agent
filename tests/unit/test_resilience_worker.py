@@ -99,11 +99,11 @@ async def test_a_crashing_call_task_leaves_calls_empty_and_is_logged(
     w = _worker()
     live = w.admit("u1", "tok")
     assert live is not None and live.task is not None
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.INFO):
         await asyncio.wait({live.task})
         await asyncio.sleep(0)
     assert w.calls == {}
-    assert any("session blew up" in str(r.exc_info[1]) for r in caplog.records if r.exc_info)
+    assert "call_task_failed" in caplog.text and "RuntimeError" in caplog.text
 
 
 async def test_calls_entry_is_gone_even_when_close_raises(monkeypatch: pytest.MonkeyPatch) -> None:

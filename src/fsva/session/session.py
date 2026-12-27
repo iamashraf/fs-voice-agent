@@ -19,7 +19,7 @@ from fsva.agents.definition import Agent
 from fsva.audio import frame_bytes, ms_bytes, pcm_ms, rms_dbfs
 from fsva.clock import Clock
 from fsva.inbox import Inbox
-from fsva.metrics.log import LOGGER, log_event, redact
+from fsva.metrics.log import LOGGER, failure, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
 from fsva.reasons import Reason, log_reason
 from fsva.replies.actions import ActionSpec, allowed_destination, spec_for
@@ -170,8 +170,8 @@ class Session:
         try:
             while self._end is None:
                 await self._handle(await self._inbox.get())
-        except Exception:
-            self._log.exception("session failed call_id=%s", self.call_id)
+        except Exception as e:
+            log_event(self._log, "session_failed", call_id=self.call_id, **failure(e))
             self._end = EndReason.ERROR
             await self._safe_fallback()
         finally:
@@ -687,7 +687,7 @@ class Session:
         self._tasks.discard(t)
         if t.cancelled() or (exc := t.exception()) is None:
             return
-        self._log.error("session task failed call_id=%s", self.call_id, exc_info=exc)
+        log_event(self._log, "session_task_failed", call_id=self.call_id, **failure(exc))
         if self._end is None:
             self._end = EndReason.ERROR
             self._inbox.put(_Timer("task_failed", -1))  # wakes the loop; the stale timer is ignored
