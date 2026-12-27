@@ -13,7 +13,7 @@ tmp=$(mktemp .env.XXXXXX)  # same dir, so mv is an atomic rename: a crash never 
 trap 'rm -f "$tmp"' EXIT
 while IFS= read -r line; do
   case "$line" in
-    FSVA_ESL_PASSWORD=|FSVA_DISPATCHER_KEY=|FSVA_WORKER_TOKEN=) printf '%s%s\n' "$line" "$(rand)" >> "$tmp" ;;
+    FSVA_ESL_PASSWORD=|FSVA_ESL_KEY=|FSVA_DISPATCHER_KEY=|FSVA_WORKER_TOKEN=) printf '%s%s\n' "$line" "$(rand)" >> "$tmp" ;;
     *) printf '%s\n' "$line" >> "$tmp" ;;
   esac
 done < .env.example

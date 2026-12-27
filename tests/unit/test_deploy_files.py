@@ -13,6 +13,12 @@ COMPOSE = (ROOT / "compose.yaml").read_text()
 XML = (ROOT / "freeswitch" / "conf" / "freeswitch.xml").read_text()
 
 
+def test_esl_port_reaches_dispatcher_and_freeswitch_but_is_not_published() -> None:
+    assert "FSVA_ESL_PORT: ${FSVA_ESL_PORT:-8022}" in COMPOSE
+    assert "FSVA_ESL_PEER: dispatcher:${FSVA_ESL_PORT:-8022}" in COMPOSE
+    assert "8022" not in "".join(re.findall(r'^\s+- "[^"]*:\d+[^"]*"$', COMPOSE, re.M))
+
+
 def test_published_ports_default_to_loopback_and_are_only_sip_rtp_and_websocket() -> None:
     ports = re.findall(r'^\s+- "(\$\{FSVA_BIND_IP[^"]*|[^"]*:\d+[^"]*)"$', COMPOSE, re.M)
     assert ports == [
@@ -57,7 +63,7 @@ def test_base_image_is_pinned_and_secrets_are_required_not_defaulted() -> None:
     assert re.search(r"^FROM \S+:\d+\.\d+\.\d+-", (ROOT / "Containerfile").read_text(), re.M)
     assert "${FSVA_DISPATCHER_KEY:?" in COMPOSE
     assert not re.search(
-        r"FSVA_(ESL_PASSWORD|DISPATCHER_KEY|WORKER_TOKEN)=\S", (ROOT / ".env.example").read_text()
+        r"FSVA_(ESL_PASSWORD|ESL_KEY|DISPATCHER_KEY|WORKER_TOKEN)=\S", (ROOT / ".env.example").read_text()
     )
 
 
@@ -78,9 +84,9 @@ def test_init_env_fills_blank_secrets_once(tmp_path: Path) -> None:
     run()
     lines = (tmp_path / ".env").read_text().splitlines()
     env = dict(ln.split("=", 1) for ln in lines if "=" in ln and not ln.startswith("#"))
-    keys = ("FSVA_ESL_PASSWORD", "FSVA_DISPATCHER_KEY", "FSVA_WORKER_TOKEN")
+    keys = ("FSVA_ESL_PASSWORD", "FSVA_ESL_KEY", "FSVA_DISPATCHER_KEY", "FSVA_WORKER_TOKEN")
     assert all(re.fullmatch(r"[0-9a-f]{48}", env[k]) for k in keys)
-    assert len({env[k] for k in keys}) == 3
+    assert len({env[k] for k in keys}) == len(keys)
     first = (tmp_path / ".env").read_text()
     run()
     assert (tmp_path / ".env").read_text() == first
@@ -119,7 +125,9 @@ def test_freeswitch_lists_only_the_env_vars_it_reads() -> None:
     assert env == {
         "FSVA_DISPATCHER_URL",
         "FSVA_DISPATCHER_KEY",
+        "FSVA_ESL_KEY",
         "FSVA_ESL_PASSWORD",
+        "FSVA_ESL_PEER",
         "FSVA_EXT_IP",
         "FSVA_WORKER_TOKEN",
         "FSVA_WORKER_URL",
@@ -132,3 +140,15 @@ def test_hardening_anchor_is_merged_and_worker_real_restarts_a_bounded_number_of
         assert "<<: *hardening" in _service(name), name
     assert "restart: on-failure:5" in _service("worker-real")
     assert COMPOSE.count("&http-health") == 1 and COMPOSE.count("*http-health") == 1
+
+
+def test_esl_key_goes_to_the_dispatcher_and_freeswitch_only_and_is_not_the_fs_cli_password() -> None:
+    for name in ("dispatcher", "freeswitch"):
+        assert "FSVA_ESL_KEY: ${FSVA_ESL_KEY" in _service(name), name
+    for name in ("worker", "worker-real", "kamailio", "caller"):
+        assert "FSVA_ESL_KEY" not in _service(name), name
+    assert "FSVA_ESL_KEY" in (ROOT / ".env.example").read_text()
+
+
+def test_worker_capacity_can_be_set_from_the_environment_so_verify_live_can_make_it_busy() -> None:
+    assert "FSVA_CAPACITY: ${FSVA_CAPACITY:-8}" in _service("worker")

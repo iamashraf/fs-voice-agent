@@ -8,6 +8,8 @@
   <X-PRE-PROCESS cmd="exec-set" data="fsva_esl_password=echo ${FSVA_ESL_PASSWORD:-$(cat /proc/sys/kernel/random/uuid)}"/>
   <X-PRE-PROCESS cmd="exec-set" data="fsva_dispatcher_url=echo ${FSVA_DISPATCHER_URL:-http://host.containers.internal:8780}"/>
   <X-PRE-PROCESS cmd="exec-set" data="fsva_dispatcher_key=echo ${FSVA_DISPATCHER_KEY:-}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_esl_key=echo ${FSVA_ESL_KEY:-}"/>
+  <X-PRE-PROCESS cmd="exec-set" data="fsva_esl_peer=echo ${FSVA_ESL_PEER:-host.containers.internal:8022}"/>
   <X-PRE-PROCESS cmd="exec-set" data="fsva_worker_url=echo ${FSVA_WORKER_URL:-ws://host.containers.internal:8765/earshot}"/>
   <!-- Address a SIP phone outside the compose network is told to send media to. Default: this host only. -->
   <X-PRE-PROCESS cmd="exec-set" data="fsva_ext_ip=echo ${FSVA_EXT_IP:-127.0.0.1}"/>
@@ -140,6 +142,25 @@
           <action application="set" data="send_silence_when_idle=-1"/>
           <action application="sched_hangup" data="+960 ALLOTTED_TIMEOUT"/>
           <action application="lua" data="fsva_place.lua"/>
+        </condition>
+      </extension>
+
+      <!-- Same as 5000, but the dispatcher places the call over an Event Socket connection that
+           FreeSWITCH opens to it (outbound mode, src/fsva/placement/). `socket` without `async`
+           blocks this extension until the connection closes. The placer parks the call on success and
+           keeps the connection open until hangup. On any other end (refused or dropped connection,
+           no worker, error) the next action runs: the same transfer to the fallback as 5000. A caller
+           who hung up is gone by then, so that transfer does nothing. An agent transfer (fsva_to_support)
+           leaves this extension, so the transfer below is skipped. -->
+      <extension name="fsva_agent_esl">
+        <condition field="destination_number" expression="^5002$">
+          <action application="answer"/>
+          <action application="set" data="fsva_agent=support"/>
+          <action application="set" data="send_silence_when_idle=-1"/>
+          <action application="sched_hangup" data="+960 ALLOTTED_TIMEOUT"/>
+          <action application="lua" data="fsva_esl_key.lua"/>
+          <action application="socket" data="$${fsva_esl_peer} full"/>
+          <action application="transfer" data="fsva_to_fallback XML default"/>
         </condition>
       </extension>
 

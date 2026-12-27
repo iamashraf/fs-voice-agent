@@ -4,7 +4,7 @@ Diagrams of the code paths that matter most. Each one follows the code, not the 
 
 - [Components](#components)
 - [Session states](#session-states)
-- [Place a call](#place-a-call), [One turn](#one-turn), [Barge-in](#barge-in)
+- [Place a call](#place-a-call) ([two ways](#two-ways-to-place-a-call)), [One turn](#one-turn), [Barge-in](#barge-in)
 - [Control socket](#control-socket)
 - [Safety path](#safety-path)
 - [Transfer and teardown](#transfer-and-teardown)
@@ -35,7 +35,33 @@ FreeSWITCH asks the dispatcher for a worker, then starts `mod_earshot` against i
 ![Place a call: Caller, Kamailio, FreeSWITCH, Dispatcher, Worker and mod_earshot](flows/place-call.svg)
 
 - `mod_earshot` runs inside FreeSWITCH. The diagram draws it as its own box to show the WebSocket.
-- If the first worker fails to connect, `fsva_place.lua` asks the dispatcher again with that worker excluded (up to 2 attempts) before the fallback. The second attempt is not drawn.
+- If the first worker fails to connect, `fsva_place.lua` (or `placer.py` on ext 5002) asks the dispatcher again with that worker excluded (up to 2 attempts) before the fallback. The second attempt is not drawn.
+
+### Two ways to place a call
+
+Dial an extension to choose. Both end in the same state: the call parked with `mod_earshot` streaming to a worker.
+
+| | Ext 5000 | Ext 5002 |
+|---|---|---|
+| Who places the call | `fsva_place.lua` in FreeSWITCH, asks the dispatcher over HTTP | `src/fsva/placement/` in the dispatcher process, FreeSWITCH opens an Event Socket connection to it |
+| Needs | `mod_lua`, `mod_curl` | dispatcher with `FSVA_ESL_PORT` and `FSVA_ESL_KEY` set (compose sets both) |
+| Port | none | `FSVA_ESL_PORT`, inside the compose network only, never published |
+| Steps | same: up to 2 workers, `earshot_failed` and `ws_connected` polled up to 2 s, `stop` on failure | same |
+
+`FSVA_ESL_BIND` sets the listen address (default `127.0.0.1`; compose sets `0.0.0.0`). Outbound Event Socket has no login, so the dialplan sends `FSVA_ESL_KEY` (set from `fsva_esl_key.lua`, never logged) and the listener checks it before it reserves a worker. The dispatcher refuses to start the listener without a key. Keep the port off any shared network anyway. The ESL path still relies on `fsva_on_error.lua` for a worker that gives up mid-call.
+
+| What happens | 5000 | 5002 |
+|---|---|---|
+| No free worker | fallback | fallback |
+| First worker does not connect in 2 s | second worker, then fallback | same |
+| Dispatcher process down | fallback after the 1 s HTTP timeout | connection refused: dialplan runs its next action, the fallback |
+| ESL listener off or port closed | not used | same as above |
+| Missing or wrong `FSVA_ESL_KEY` | not used | socket closed, nothing sent, reason `ESL_KEY_REJECTED` logged, fallback |
+| Connection drops mid-placement | not used | the dialplan runs its next action: fallback |
+| Caller hangs up while placing | script ends | placer sees it, stops nothing, closes |
+| Bad uuid or agent name from FreeSWITCH | not applicable | fallback, no command sent |
+
+Both paths share the option string in `src/fsva/placement/placer.py`; a test checks it equals `START_OPTS` in the Lua file.
 
 ## One turn
 

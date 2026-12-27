@@ -20,4 +20,5 @@ Expect a first reply within 7 days.
 ## Scope notes
 
 - The default stack binds to 127.0.0.1 and the guest SIP profile has no authentication. Exposing it to a network is not supported without the steps in docs/real-call.md.
+- Known limit, not a bug to report: secrets pass through FreeSWITCH. The dispatcher key (`X-Fsva-Key` on a `mod_curl` command line), the per-call worker token and the ESL placement key (channel variables) are copied by FreeSWITCH into API and channel events and into logs. Anyone who can subscribe to those events or read those logs can read them. Every Event Socket client is trusted. The stack is for loopback only. Extension 5002 (ESL placement) is experimental until this is fixed.
 - Keep the FreeSWITCH console log level at `info`: mod_curl logs request headers and bodies at DEBUG.

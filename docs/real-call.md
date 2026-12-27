@@ -32,7 +32,7 @@ podman compose ps              # wait until freeswitch, dispatcher and worker ar
 ```
 
 - SIP listens on `127.0.0.1:5080/udp`, and SIP over WebSocket on `127.0.0.1:5066/tcp`. RTP uses `127.0.0.1:16384-16484/udp`.
-- Extension `5000` is the agent. It needs no login.
+- Extension `5000` is the agent. It needs no login. Extension `5002` is the same agent placed by the dispatcher over an Event Socket instead of Lua ([two ways](flows.md#two-ways-to-place-a-call)).
 - The first build compiles FreeSWITCH and takes a few minutes.
 - Docker works too: replace `podman compose` with `docker compose`.
 

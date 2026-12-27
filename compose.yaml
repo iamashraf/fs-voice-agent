@@ -44,6 +44,8 @@ services:
     environment:
       FSVA_DISPATCHER_URL: http://dispatcher:8780
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:-}
+      FSVA_ESL_PEER: dispatcher:${FSVA_ESL_PORT:-8022}  # ext 5002; the port is not published
+      FSVA_ESL_KEY: ${FSVA_ESL_KEY:-}  # ext 5002: shared with the dispatcher, sent on each call
       FSVA_ESL_PASSWORD: ${FSVA_ESL_PASSWORD:-}
       FSVA_EXT_IP: ${FSVA_EXT_IP:-}
       FSVA_WORKER_TOKEN: ${FSVA_WORKER_TOKEN:-}  # direct (no dispatcher) mode only
@@ -77,6 +79,9 @@ services:
     cpus: 1
     environment:
       FSVA_DISPATCHER_HOST: 0.0.0.0
+      FSVA_ESL_PORT: ${FSVA_ESL_PORT:-8022}  # ext 5002: FreeSWITCH connects here. Not published to the host.
+      FSVA_ESL_BIND: 0.0.0.0  # inside the compose network only
+      FSVA_ESL_KEY: ${FSVA_ESL_KEY:?run scripts/init_env.sh first}  # the listener refuses to start without it
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8780/healthz', timeout=2)"]
@@ -101,6 +106,7 @@ services:
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
       FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}
       FSVA_COMMIT_AFTER_MS: ${FSVA_COMMIT_AFTER_MS:-600}
+      FSVA_CAPACITY: ${FSVA_CAPACITY:-8}  # verify-live sets 0 to make every call find the worker full
     healthcheck: &http-health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
       interval: 5s
@@ -130,6 +136,10 @@ services:
       FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.1:8b}
       FSVA_WHISPER_MODEL: ${FSVA_WHISPER_MODEL:-base.en}
       FSVA_WHISPER_THREADS: ${FSVA_WHISPER_THREADS:-4}
+      FSVA_STT_THREADS: ${FSVA_STT_THREADS:-2}
+      FSVA_STT_TIMEOUT_S: ${FSVA_STT_TIMEOUT_S:-8}
+      FSVA_TTS_TIMEOUT_S: ${FSVA_TTS_TIMEOUT_S:-8}
+      FSVA_TTS_THREADS: ${FSVA_TTS_THREADS:-2}
       FSVA_KOKORO_MODEL: ${FSVA_KOKORO_MODEL:-/models/kokoro-v1.0.onnx}
       FSVA_KOKORO_VOICES: ${FSVA_KOKORO_VOICES:-/models/voices-v1.0.bin}
       FSVA_SILERO_MODEL: ${FSVA_SILERO_MODEL:-/models/silero_vad.onnx}

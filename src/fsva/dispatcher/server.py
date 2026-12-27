@@ -29,6 +29,10 @@ _UUID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _AGENT = re.compile(r"^[a-z0-9_]{1,32}$")
 
 
+def valid_ids(call_uuid: str, agent: str) -> bool:
+    return bool(_UUID.match(call_uuid) and _AGENT.match(agent))
+
+
 class Dispatcher:
     def __init__(
         self,
@@ -88,7 +92,7 @@ class Dispatcher:
             exclude = {str(x) for x in body.get("exclude", [])}
         except (ValueError, KeyError, TypeError):
             return web.Response(status=400, text="bad request")
-        if not _UUID.match(call_uuid) or not _AGENT.match(agent):
+        if not valid_ids(call_uuid, agent):
             return web.Response(status=400, text="bad request")
         r = await self.place(call_uuid, agent, exclude)
         if r is None:

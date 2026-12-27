@@ -18,6 +18,9 @@ class Reason(StrEnum):
     WORKER_FALLBACK = "WORKER_FALLBACK"  # a provider failed: the caller goes to the fallback extension
     DRAIN_TRANSFER = "DRAIN_TRANSFER"  # the worker is shutting down: the call goes to the fallback extension
     NO_CAPACITY = "NO_CAPACITY"  # the dispatcher answered 503: no worker has room
+    ESL_KEY_REJECTED = (
+        "ESL_KEY_REJECTED"  # a peer on the ESL port sent no key or a wrong one: closed, nothing sent
+    )
     TRANSFER = "TRANSFER"  # the agent handed the call to a person
     EMERGENCY = "EMERGENCY"  # the agent said the emergency line and ended the call
     ABUSE_WARNED = "ABUSE_WARNED"  # the caller was abusive: the agent gave its one fixed warning
