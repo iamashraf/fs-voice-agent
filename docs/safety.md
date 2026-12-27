@@ -32,6 +32,33 @@ Each code is logged as `{"event": "reason"}`. No caller text goes in the line.
 
 `EMERGENCY` is logged when an emergency phrase matches. A reply that is a raw tool-call JSON is dropped and logged as `MODEL_TEXT_TOOL_CALL`.
 
+## Leak scan
+
+FreeSWITCH copies command arguments and channel variables into its events and logs. `make leak-scan` checks what that exposes. It starts the stack with fake providers and places one call on ext 5000 and one on ext 5002. It does this twice: with the FreeSWITCH console at `info`, then at `debug` (set back to `info` after). It is not part of `make verify`, needs podman or docker, and exits non-zero while any leak is found.
+
+It captures:
+
+- every FreeSWITCH event and DEBUG log line, over an Event Socket client run inside the `freeswitch` container
+- the container logs of `freeswitch`, `dispatcher`, `worker` and `kamailio`
+
+It then searches for the dispatcher key, the ESL key, the ESL password, the static worker token and each per-call worker token, as plain text, URL-encoded, and base64. `src/fsva/leakscan.py` does the search. A harness-planted canary value must show up in the raw capture first. If it does not, or nothing was captured, the result is BLIND and not clean.
+
+Result on 2026-12-26 (RED, 17 hits, no value printed):
+
+| Needle | Where it appears |
+|---|---|
+| Dispatcher key | the `API` events (the `mod_curl` command line) and the DEBUG log stream |
+| ESL key | the channel variable in 10 event types (`CHANNEL_*`, `CUSTOM`, `MEDIA_BUG_*`) and the DEBUG log stream |
+| Per-call worker token | the DEBUG log stream (two of four tokens) and the `API` events (the other two, likely the ext 5002 `uuid_setvar`) |
+| ESL password, static worker token | not found |
+
+Limits:
+
+- The per-call token has no independent source. The scan takes the value after `Bearer` in the capture and then looks for it everywhere. It shows where a token spreads, not that every token was seen.
+- The container logs at `info` held no secret. The console `debug` pass printed no DEBUG lines (the cause is not checked), so those logs say nothing about `mod_curl` at debug. The Event Socket log stream covers that level.
+- Log lines wrapped by FreeSWITCH are not handled. None were seen.
+- Only the fake-provider stack and the Event Socket are covered. Disk files, core dumps and the network between containers are not.
+
 ## Not covered
 
 - Attacks in languages other than English. The `when=` regexes and the prompt rules are English.

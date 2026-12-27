@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify size verify-live check-real up down env demo demo-down eval eval-offline eval-safety trace-last
+.PHONY: verify size verify-live leak-scan check-real up down env demo demo-down eval eval-offline eval-safety trace-last
 UV ?= uv
 
 verify:
@@ -37,6 +37,10 @@ trace-last:
 
 verify-live:
 	$(UV) run python tools/verify_live.py
+
+# Live: build the stack, call on ext 5000 and 5002, scan FreeSWITCH events and logs for the secrets. Exits non-zero while any leak is found. Not part of verify.
+leak-scan:
+	$(UV) run python tools/leak_scan.py
 
 check-real:
 	scripts/check_real.sh
