@@ -106,6 +106,15 @@ HAPPY = [*_start(1), *_polls(1), CONNECTED, ("park",)]
 FAIL1 = [*_start(1), *_polls(POLLS), STOP]
 
 
+async def test_a_false_before_hook_falls_back_with_no_command_sent() -> None:
+    async def no() -> bool:
+        return False
+
+    chan = FakeChan()
+    assert await Placer(chan, Reserve(), before=no).run() == "fallback"
+    assert chan.steps == [("fallback",)]
+
+
 def test_start_options_equal_the_lua_script() -> None:
     m = re.search(r'local START_OPTS = "([^"]*)"\s*\n\s*\.\. "([^"]*)"', LUA)
     assert m is not None

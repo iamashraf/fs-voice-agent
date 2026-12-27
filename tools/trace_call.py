@@ -26,6 +26,7 @@ from typing import Any
 
 from fsva.otlp import basic_auth, langfuse_config, ssl_context
 from fsva.otlp import hash_id as _id
+from fsva.reasons import Reason
 
 HOPS = ("kamailio", "freeswitch", "dispatcher", "worker")
 _PREFIX = re.compile(r"^(\d{4}-\d\d-\d\dT\S+)\s+")  # added by podman logs -t
@@ -150,7 +151,33 @@ def _name(e: Event) -> str:
     # The Kamailio line holds the dialled URI and the caller IP. A Call-ID can end in the caller's host.
     if e.hop == "kamailio":
         return "INVITE"
-    return re.sub(r"sip_call_id=\S+", "sip_call_id", e.what)
+    if e.hop == "freeswitch":
+        return _fs_name(e.what)
+    return e.what
+
+
+_FS_LINES = (  # closed set: a Lua log line maps to one of these names, never to its free-text tail
+    ("sip_call_id=", "sip_call_id"),
+    ("connected to worker ", "connected"),
+    ("earshot start refused:", "refused"),
+    ("fallback:", "fallback"),
+)
+
+
+def _fs_name(what: str) -> str:
+    """Name a FreeSWITCH log line. Tails carry FreeSWITCH replies, worker URLs and addresses: only a Reason survives."""
+    script, _, rest = what.partition(" ")
+    if re.fullmatch(r"worker \S+ not connected", rest):
+        return f"{script} not connected"
+    for prefix, name in _FS_LINES:
+        if rest.startswith(prefix):
+            tail = rest[len(prefix) :].strip()
+            return (
+                f"{script} {name} {tail}"
+                if name == "fallback" and tail in set(Reason)
+                else f"{script} {name}"
+            )
+    return f"{script} other"
 
 
 def _io(inp: Any, out: Any) -> dict[str, str]:

@@ -98,6 +98,31 @@ async def test_happy_call_is_placed_parked_and_closed_on_hangup(serve: tuple[Esl
     assert fs.got.index(park) < fs.got.index("myevents") < fs.got.index("linger")
 
 
+CLEAR = "api uuid_setvar call-1 fsva_esl_key"
+
+
+async def test_the_key_is_cleared_from_the_channel_before_any_worker_command(
+    serve: tuple[EslServer, int],
+) -> None:
+    _, port = serve
+    fs = FakeFs()
+    await asyncio.wait_for(fs.run(port), 5)
+    assert fs.got[0] == CLEAR  # exact: no value, so the variable is removed
+    worker = [i for i, c in enumerate(fs.got) if "earshot" in c or "fsva_state" in c]
+    assert worker and fs.got.index(CLEAR) < min(worker)
+
+
+async def test_a_failed_clear_falls_back_and_starts_no_worker(serve: tuple[EslServer, int]) -> None:
+    class ClearFails(FakeFs):
+        def answer(self, cmd: str) -> bytes:
+            return _api("-ERR No such channel!") if cmd == CLEAR else super().answer(cmd)
+
+    _, port = serve
+    fs = ClearFails()
+    await asyncio.wait_for(fs.run(port), 5)
+    assert fs.closed_by_server and fs.got == [CLEAR]
+
+
 async def test_busy_dispatcher_closes_the_socket_so_the_dialplan_falls_back() -> None:
     s = EslServer(_busy, "127.0.0.1", 0, KEY)
     port = await s.start()
@@ -105,7 +130,7 @@ async def test_busy_dispatcher_closes_the_socket_so_the_dialplan_falls_back() ->
     await asyncio.wait_for(fs.run(port), 5)
     await s.close()
     assert fs.closed_by_server
-    assert fs.got == ["api uuid_setvar call-1 fsva_state placing"]
+    assert fs.got == [CLEAR, "api uuid_setvar call-1 fsva_state placing"]
 
 
 async def test_workers_that_never_connect_end_with_stop_and_a_closed_socket(

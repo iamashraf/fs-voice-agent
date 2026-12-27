@@ -162,6 +162,10 @@ class EslChannel:
         v = await self._c.api(f"uuid_getvar {self.uuid} {name}")
         return "" if v == "_undef_" or v.startswith("-ERR") else v
 
+    async def clear_esl_key(self) -> bool:
+        """Remove the placement key from the channel (no value). False: FreeSWITCH did not say +OK."""
+        return (await self._c.api(f"uuid_setvar {self.uuid} fsva_esl_key")).startswith("+OK")
+
     async def setvar(self, name: str, value: str) -> None:
         await self._c.api(f"uuid_setvar {self.uuid} {name} {value}")
 

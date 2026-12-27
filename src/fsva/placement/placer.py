@@ -58,10 +58,12 @@ class Placer:
         chan: FsChannel,
         reserve: Reserver,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        before: Callable[[], Awaitable[bool]] | None = None,
     ):
         self._c = chan
         self._reserve = reserve
         self._sleep = sleep
+        self._before = before  # runs once the ids are valid, before any worker command; False: fall back
         self._log = logging.getLogger(LOGGER + ".placer")
 
     async def run(self) -> Outcome:
@@ -70,6 +72,8 @@ class Placer:
             return await self._fallback(1, "bad uuid")
         if not _AGENT.fullmatch(c.agent):
             return await self._fallback(1, "bad agent name")
+        if self._before is not None and not await self._before():
+            return await self._fallback(1, "before-hook failed")
         await c.setvar("fsva_state", "placing")
         exclude: list[str] = []
         for attempt in range(1, ATTEMPTS + 1):

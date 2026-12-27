@@ -156,6 +156,33 @@ def test_reasons_show_in_the_timeline_and_in_the_hop_spans() -> None:
     assert "4111" not in json.dumps(spans)  # caller text never leaves, even from a reason line
 
 
+FS_LEAK = (
+    f"2026-12-25 17:35:51.060000 81.10% [INFO] switch_cpp.cpp:1466 fsva_place {UUID} sip_call_id={CID}\n"
+    f"2026-12-25 17:35:51.070000 81.10% [ERR] switch_cpp.cpp:1466 fsva_place {UUID} earshot start refused: -ERR CANARY_R ws://10.9.8.7:8765/x\n"
+    f"2026-12-25 17:35:51.080000 81.10% [WARNING] switch_cpp.cpp:1466 fsva_place {UUID} fallback: CANARY_F http://worker.internal:9000 192.168.55.66\n"
+    f"2026-12-25 17:35:51.090000 81.10% [WARNING] switch_cpp.cpp:1466 fsva_direct {UUID} fallback: NO_CAPACITY\n"
+    f"2026-12-25 17:35:51.100000 81.10% [INFO] switch_cpp.cpp:1466 fsva_place {UUID} connected to worker w-CANARY_W\n"
+    f"2026-12-25 17:35:51.110000 81.10% [WARNING] switch_cpp.cpp:1466 fsva_place {UUID} worker w-CANARY_W not connected\n"
+    f"2026-12-25 17:35:51.120000 81.10% [INFO] switch_cpp.cpp:1466 fsva_place {UUID} something new CANARY_O\n"
+)
+
+
+def test_freeswitch_hop_names_are_a_closed_set_and_never_carry_log_tails() -> None:
+    events = tc.trace({"freeswitch": FS_LEAK}, UUID)
+    assert [tc._name(e) for e in events] == [
+        "fsva_place sip_call_id",
+        "fsva_place refused",
+        "fsva_place fallback",
+        "fsva_direct fallback NO_CAPACITY",  # exactly a Reason value: kept
+        "fsva_place connected",
+        "fsva_place not connected",
+        "fsva_place other",
+    ]
+    text = json.dumps(tc.to_otlp(events))
+    for leak in ("CANARY", "ws://", "worker.internal", "10.9.8.7", "192.168.55.66"):
+        assert leak not in text, leak
+
+
 def test_unknown_call_is_empty() -> None:
     assert tc.trace(LOGS, "nope") == []
 

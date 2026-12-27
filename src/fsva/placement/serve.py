@@ -100,7 +100,7 @@ class EslServer:
                 return
             agent = info.get(AGENT_HEADER) or "support"
             chan = EslChannel(conn, info.get("Unique-ID", ""), agent)
-            outcome = await Placer(chan, self._reserve).run()
+            outcome = await Placer(chan, self._reserve, before=chan.clear_esl_key).run()
         if outcome == "connected":
             await conn.myevents()
             await conn.linger()
