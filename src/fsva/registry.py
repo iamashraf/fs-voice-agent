@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 from collections.abc import Mapping
 
 
@@ -34,10 +35,24 @@ def select[T](reg: Registry[T], var: str, default: str, env: Mapping[str, str]) 
         raise SystemExit(f"{var}: {e.args[0]}") from e
 
 
+_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
 def load_plugins(env: Mapping[str, str]) -> None:
-    """Import each module in FSVA_PLUGINS (comma separated); a module registers itself on import."""
-    for mod in (m.strip() for m in env.get("FSVA_PLUGINS", "").split(",") if m.strip()):
+    """Import each dotted module in FSVA_PLUGINS (comma separated); a module registers itself on import.
+
+    Off unless the variable is set. A plugin is arbitrary code that runs with the worker's rights.
+    Errors name the variable, the entry index or the plugin, and never the value or exception text.
+    """
+    raw = env.get("FSVA_PLUGINS")
+    if not raw:
+        return
+    mods = [m.strip() for m in raw.split(",")]
+    for i, mod in enumerate(mods):
+        if not _MODULE.fullmatch(mod):
+            raise SystemExit(f"FSVA_PLUGINS: entry {i} is not a dotted module name")
+    for mod in mods:
         try:
             importlib.import_module(mod)
         except Exception as e:
-            raise SystemExit(f"FSVA_PLUGINS: cannot import {mod!r}: {e!r}") from e
+            raise SystemExit(f"FSVA_PLUGINS: cannot import {mod}: {type(e).__name__}") from None

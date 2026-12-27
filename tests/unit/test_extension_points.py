@@ -50,7 +50,7 @@ def test_plugin_module_registers_itself_on_import(tmp_path: Path, monkeypatch: p
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     try:
-        load_plugins({"FSVA_PLUGINS": " toy_plugin_mod , "})
+        load_plugins({"FSVA_PLUGINS": " toy_plugin_mod "})
         assert load_agent("plugged").name == "plugged"
     finally:
         sys.modules.pop("toy_plugin_mod", None)

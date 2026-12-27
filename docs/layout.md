@@ -27,7 +27,7 @@ Set `COMPOSE_PROFILES=real` in `.env` for the local models. Setup: [real-call.md
 
 ## Extension points
 
-Add by registering a name, not by editing the core. A plugin module registers on import. List modules in `FSVA_PLUGINS=pkg.mod,other.mod`; the worker imports them at start and exits if one fails to import. Each registry rejects a duplicate name and lists the known names on an unknown one. Every test below is in `tests/unit/test_extension_points.py`.
+Add by registering a name, not by editing the core. A plugin module registers on import. List modules in `FSVA_PLUGINS=pkg.mod,other.mod`; the worker imports them at start and exits if one fails to import. Plugins are off unless the variable is set. Each entry must be a dotted module name (letters, digits, underscores). A plugin is arbitrary code and runs with the worker's rights, so list only modules you trust. Errors name the variable and the entry, never its value. Each registry rejects a duplicate name and lists the known names on an unknown one. Every test below is in `tests/unit/test_extension_points.py`.
 
 | Point | How to add | Registry file | Select with |
 |---|---|---|---|
