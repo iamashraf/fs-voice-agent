@@ -16,6 +16,7 @@ from fsva.clock import RealClock
 from fsva.dispatcher.server import KEY_HEADER, Dispatcher
 from fsva.replies.base import Message
 from fsva.testing import logged_reasons
+from fsva.transport.earshot import EarshotCall
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import fake_providers
 from fsva.worker.worker import Worker, WorkerConfig
@@ -96,6 +97,7 @@ async def test_reconnect_within_hold_keeps_session(worker_server: tuple[Worker, 
     again = EarshotClient(url, "call-r", "tok")
     assert await again.connect()
     await asyncio.sleep(0.3)
+    assert isinstance(live.call, EarshotCall)
     assert worker.calls["call-r"] is live and live.call.connects == 2
     await again.stop()
 

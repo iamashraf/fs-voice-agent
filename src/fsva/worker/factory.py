@@ -8,13 +8,14 @@ import os
 import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from fsva.agents.definition import Agent
 from fsva.clock import Clock, RealClock
 from fsva.providers.base import LanguageModel, SpeechToText, TextToSpeech
 from fsva.providers.deadline import DeadlineStt, DeadlineTts
 from fsva.providers.fakes import FakeLlm, FakeStt, FakeTts, RuleLlm, ScriptedStt
+from fsva.providers.local import warm_up
+from fsva.registry import Registry, select
 from fsva.replies.base import ReplyEngine
 from fsva.replies.plain import PlainReplyEngine
 from fsva.session.session import Session, SessionSettings
@@ -50,14 +51,34 @@ def scripted_providers(clock: Clock) -> Providers:
     )
 
 
-def make_engine(
-    agent: Agent, llm: LanguageModel, clock: Clock, call_id: str, logger: logging.Logger | None = None
+EngineCtor = Callable[[Agent, LanguageModel, Clock, str, logging.Logger | None], ReplyEngine]
+ENGINES: Registry[EngineCtor] = Registry("engine")
+
+
+def _plain(
+    agent: Agent, llm: LanguageModel, clock: Clock, call_id: str, logger: logging.Logger | None
 ) -> ReplyEngine:
-    if agent.engine == "plain":
-        return PlainReplyEngine(llm, agent, clock=clock, call_id=call_id, logger=logger)
+    return PlainReplyEngine(llm, agent, clock=clock, call_id=call_id, logger=logger)
+
+
+def _langgraph(
+    agent: Agent, llm: LanguageModel, clock: Clock, call_id: str, logger: logging.Logger | None
+) -> ReplyEngine:
     from fsva.replies.langgraph_engine import LangGraphReplyEngine  # optional extra
 
     return LangGraphReplyEngine(agent.engine, llm, agent, clock=clock, call_id=call_id)
+
+
+ENGINES.register("plain", _plain)
+ENGINES.register("langgraph", _langgraph)
+
+
+def make_engine(
+    agent: Agent, llm: LanguageModel, clock: Clock, call_id: str, logger: logging.Logger | None = None
+) -> ReplyEngine:
+    """agent.engine is a registered name; anything else is a compiled graph for the langgraph engine."""
+    name = agent.engine if isinstance(agent.engine, str) else "langgraph"
+    return ENGINES.get(name)(agent, llm, clock, call_id, logger)
 
 
 def build_session(  # noqa: PLR0913  composition root: it wires every collaborator
@@ -110,47 +131,80 @@ def with_deadlines(p: Providers, clock: Clock, env: Mapping[str, str]) -> Provid
     )
 
 
-def local_providers(env: dict[str, str]) -> Providers:
-    """Local default: no keys. FSVA_STT/LLM/TTS/VAD pick each piece; fallbacks are labelled in logs."""
-    from fsva.providers.local import KokoroTts, OllamaLlm, SayTts, WhisperStt, warm_up
-    from fsva.turn.vad import SileroVad
+# Each provider registry maps a name to a function: env -> factory that builds one instance per call.
+STT: Registry[Callable[[Mapping[str, str]], Callable[[], SpeechToText]]] = Registry("stt")
+LLM: Registry[Callable[[Mapping[str, str]], Callable[[], LanguageModel]]] = Registry("llm")
+TTS: Registry[Callable[[Mapping[str, str]], Callable[[], TextToSpeech]]] = Registry("tts")
+VAD: Registry[Callable[[Mapping[str, str]], Callable[[], Vad]]] = Registry("vad")
 
-    stt_model = env.get("FSVA_WHISPER_MODEL", "base.en")
-    threads = int(env.get("FSVA_WHISPER_THREADS", "4"))
-    llm_model = env.get("FSVA_OLLAMA_MODEL", "llama3.2")
-    ollama = env.get("FSVA_OLLAMA_URL", "http://localhost:11434")
-    kokoro = env.get("FSVA_KOKORO_MODEL", "")
-    voices = env.get("FSVA_KOKORO_VOICES", "")
-    silero = env.get("FSVA_SILERO_MODEL", "models/silero_vad.onnx")
-    use_kokoro = (
-        env.get("FSVA_TTS", "kokoro") == "kokoro" and os.path.exists(kokoro) and os.path.exists(voices)
+
+def _whisper(env: Mapping[str, str]) -> Callable[[], SpeechToText]:
+    from fsva.providers.local import WhisperStt
+
+    model, threads = env.get("FSVA_WHISPER_MODEL", "base.en"), int(env.get("FSVA_WHISPER_THREADS", "4"))
+    return lambda: WhisperStt(model, cpu_threads=threads)
+
+
+def _ollama(env: Mapping[str, str]) -> Callable[[], LanguageModel]:
+    from fsva.providers.local import OllamaLlm
+
+    model, url = (
+        env.get("FSVA_OLLAMA_MODEL", "llama3.2"),
+        env.get("FSVA_OLLAMA_URL", "http://localhost:11434"),
     )
-    use_silero = env.get("FSVA_VAD", "silero") == "silero" and os.path.exists(silero)
-    if not use_kokoro and shutil.which("say") is None:
+    return lambda: OllamaLlm(model, url)
+
+
+def _say(env: Mapping[str, str]) -> Callable[[], TextToSpeech]:
+    from fsva.providers.local import SayTts
+
+    if shutil.which("say") is None:
         raise SystemExit(
             "no TTS: set FSVA_KOKORO_MODEL and FSVA_KOKORO_VOICES to existing files (docs/real-call.md)"
         )
+    return SayTts
+
+
+def _kokoro(env: Mapping[str, str]) -> Callable[[], TextToSpeech]:
+    from fsva.providers.local import KokoroTts
+
+    model, voices = env.get("FSVA_KOKORO_MODEL", ""), env.get("FSVA_KOKORO_VOICES", "")
+    if not (os.path.exists(model) and os.path.exists(voices)):
+        logging.getLogger("fsva.worker").warning("tts FALLBACK macOS say: Kokoro files not found")
+        return _say(env)
+    voice = env.get("FSVA_KOKORO_VOICE", "af_heart")
+    return lambda: KokoroTts(model, voices, voice)
+
+
+def _silero(env: Mapping[str, str]) -> Callable[[], Vad]:
+    from fsva.turn.vad import SileroVad
+
+    path = env.get("FSVA_SILERO_MODEL", "models/silero_vad.onnx")
+    if not os.path.exists(path):
+        logging.getLogger("fsva.worker").warning("vad FALLBACK energy: Silero model not found")
+        return EnergyVad
+    return lambda: SileroVad(path)
+
+
+STT.register("whisper", _whisper)
+LLM.register("ollama", _ollama)
+TTS.register("kokoro", _kokoro)
+TTS.register("say", _say)
+VAD.register("silero", _silero)
+VAD.register("energy", lambda env: EnergyVad)
+
+
+def local_providers(env: Mapping[str, str]) -> Providers:
+    """Local default: no keys. FSVA_STT/LLM/TTS/VAD pick each piece by registered name."""
+    stt, llm = select(STT, "FSVA_STT", "whisper", env)(env), select(LLM, "FSVA_LLM", "ollama", env)(env)
+    tts, vad = select(TTS, "FSVA_TTS", "kokoro", env)(env), select(VAD, "FSVA_VAD", "silero", env)(env)
     logging.getLogger("fsva.worker").warning(
-        "providers stt=whisper:%s llm=ollama:%s tts=%s vad=%s",
-        stt_model,
-        llm_model,
-        "kokoro" if use_kokoro else "FALLBACK macOS say",
-        "silero" if use_silero else "FALLBACK energy",
+        "providers stt=%s llm=%s tts=%s vad=%s",
+        env.get("FSVA_STT", "whisper"),
+        env.get("FSVA_LLM", "ollama"),
+        env.get("FSVA_TTS", "kokoro"),
+        env.get("FSVA_VAD", "silero"),
     )
     # load and warm now: a model load or first-use setup inside the first call would stall it
-    warming: list[Any] = [WhisperStt(stt_model, cpu_threads=threads)]
-    if use_kokoro:
-        warming.append(KokoroTts(kokoro, voices))
-    warm_up(*warming)
-    return with_deadlines(
-        Providers(
-            stt=lambda: WhisperStt(stt_model, cpu_threads=threads),
-            llm=lambda: OllamaLlm(llm_model, ollama),
-            tts=(lambda: KokoroTts(kokoro, voices, env.get("FSVA_KOKORO_VOICE", "af_heart")))
-            if use_kokoro
-            else SayTts,
-            vad=(lambda: SileroVad(silero)) if use_silero else EnergyVad,
-        ),
-        RealClock(),
-        env,
-    )
+    warm_up(*[m for m in (stt(), tts()) if hasattr(m, "warm")])
+    return with_deadlines(Providers(stt=stt, llm=llm, tts=tts, vad=vad), RealClock(), env)

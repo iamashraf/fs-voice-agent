@@ -13,10 +13,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from aiohttp import WSCloseCode, WSMsgType, web
+from aiohttp import web
 
 from fsva.agents import load_agent
-from fsva.agents.definition import Agent
+from fsva.agents.definition import Agent, fallback_target
 from fsva.clock import Clock, RealClock
 from fsva.dispatcher.auth import same_secret as _same
 from fsva.metrics.events import WorkerMetrics
@@ -24,9 +24,9 @@ from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
 from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
-from fsva.transport.earshot import EarshotCall
 from fsva.turn.endpoint import TurnSettings
 from fsva.worker.factory import Providers, build_session
+from fsva.worker.transports import TRANSPORTS, Transport, TransportCall
 
 PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
 CallEndedHook = Callable[[str, str, dict[str, Any]], Awaitable[None]]
@@ -41,7 +41,7 @@ class WorkerConfig:
     static_token: str | None = None  # no-dispatcher mode
     reservation_ttl_s: float = 5.0
     drain_s: float = 60.0
-    fallback: str = "fsva_to_fallback"
+    fallback: str = field(default_factory=fallback_target)
 
 
 @dataclass
@@ -55,36 +55,27 @@ class _Reservation:
 class LiveCall:
     uuid: str
     token: str
-    call: EarshotCall
+    call: TransportCall
     session: Session
     task: asyncio.Task[None] | None = field(default=None, repr=False)
 
 
-class _AioSocket:
-    def __init__(self, ws: web.WebSocketResponse):
-        self._ws = ws
-
-    async def send(self, text: str) -> None:
-        await self._ws.send_str(text)
-
-    async def close(self) -> None:
-        await self._ws.close()
-
-
 class Worker:
-    def __init__(
+    def __init__(  # noqa: PLR0913  composition root: every collaborator is an optional keyword
         self,
         config: WorkerConfig,
         providers: Providers,
         clock: Clock | None = None,
         settings: SessionSettings | None = None,
         turn: TurnSettings | None = None,
+        transport: Transport | None = None,
     ):
         self.config = config
         self._providers = providers
         self._clock = clock or RealClock()
         self._settings = settings
         self._turn = turn
+        self._transport = transport or TRANSPORTS.get("earshot")()
         self.metrics = WorkerMetrics()
         self._log = logging.getLogger(f"{LOGGER}.worker.{id(self):x}")  # sessions log here too
         self._log.setLevel(logging.INFO)  # so metrics see events even when the root level is higher
@@ -92,7 +83,6 @@ class Worker:
         self.calls: dict[str, LiveCall] = {}
         self.reservations: dict[str, _Reservation] = {}
         self.draining = False
-        self._sockets: set[web.WebSocketResponse] = set()
         self.on_call_ended: CallEndedHook | None = None
         self.on_draining: Callable[[], Awaitable[None]] | None = None
 
@@ -139,7 +129,7 @@ class Worker:
         return None
 
     def _start(self, uuid: str, token: str, agent: Agent) -> LiveCall:
-        call = EarshotCall(CallInfo(uuid, 8000, {"agent": agent.name}), self._clock)
+        call = self._transport.new_call(CallInfo(uuid, 8000, {"agent": agent.name}), self._clock)
         session = build_session(
             agent, call, call, self._providers, self._clock, self._settings, self._log, self._turn
         )
@@ -194,10 +184,9 @@ class Worker:
     # --- HTTP -----------------------------------------------------------------------------
     def app(self) -> web.Application:
         app = web.Application()
-        app.router.add_get("/earshot", self._earshot)
         app.router.add_get("/healthz", self._health)
         app.router.add_get("/metrics", self._metrics)
-        app.on_shutdown.append(self._close_sockets)
+        self._transport.routes(app, self._admit_call, self._log)
         return app
 
     async def _metrics(self, request: web.Request) -> web.Response:
@@ -205,34 +194,11 @@ class Worker:
         self.metrics.capacity.set(self.config.capacity)
         return web.Response(body=self.metrics.registry.render().encode(), headers=PROM_HEADERS)
 
-    async def _close_sockets(self, app: web.Application) -> None:
-        for ws in list(self._sockets):
-            await ws.close(code=WSCloseCode.GOING_AWAY, message=b"worker shutdown")
-
     async def _health(self, request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": True, "calls": len(self.calls), "free": self.free, "draining": self.draining}
         )
 
-    async def _earshot(self, request: web.Request) -> web.StreamResponse:
-        token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        uuid = request.headers.get("X-Channel-UUID", "").strip()
-        live = self.admit(uuid, token) if uuid and token else None
-        if live is None:
-            log_event(self._log, "socket_refused", call_uuid=uuid or None)
-            return web.Response(status=401, text="denied")
-        ws = web.WebSocketResponse(max_msg_size=1 << 20)
-        await ws.prepare(request)
-        sock = _AioSocket(ws)
-        self._sockets.add(ws)
-        try:
-            await live.call.attach(sock)
-            async for msg in ws:
-                if msg.type == WSMsgType.TEXT:
-                    live.call.on_text(msg.data)
-                elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
-                    break
-        finally:
-            self._sockets.discard(ws)
-            live.call.on_socket_closed(sock)
-        return ws
+    def _admit_call(self, uuid: str, token: str) -> TransportCall | None:
+        live = self.admit(uuid, token)
+        return live.call if live else None

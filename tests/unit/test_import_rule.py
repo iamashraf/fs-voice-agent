@@ -6,6 +6,8 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "fsva"
 FORBIDDEN = ("fsva.transport.earshot", "fsva.dispatcher", "fsva.worker")
+# agents and replies must not know how a call is carried or placed, so they stay transport-neutral
+FORBIDDEN_NEUTRAL = (*FORBIDDEN, "fsva.transport", "fsva.placement")
 VOICE_FRAMEWORKS = ("pipecat", "livekit", "vocode", "bolna", "vapi", "retell")
 LANGGRAPH_ALLOWED = {"replies/langgraph_engine.py", "agents/login_help.py"}
 
@@ -21,14 +23,28 @@ def _imports(path: Path) -> set[str]:
     return names
 
 
-def test_core_packages_do_not_import_transport_dispatcher_worker_or_freeswitch() -> None:
+def _violations(pkgs: tuple[str, ...], forbidden: tuple[str, ...]) -> list[str]:
     bad: list[str] = []
-    for pkg in ("session", "turn", "providers"):
+    for pkg in pkgs:
         for path in (SRC / pkg).rglob("*.py"):
             for name in _imports(path):
-                if name.startswith(FORBIDDEN) or "freeswitch" in name.lower() or "esl" == name.split(".")[0]:
+                low = name.lower()
+                if (
+                    name.startswith(forbidden)
+                    or "freeswitch" in low
+                    or "earshot" in low
+                    or "esl" == name.split(".")[0]
+                ):
                     bad.append(f"{path.relative_to(SRC)}: {name}")
-    assert bad == []
+    return bad
+
+
+def test_core_packages_do_not_import_transport_dispatcher_worker_or_freeswitch() -> None:
+    assert _violations(("session", "turn", "providers"), FORBIDDEN) == []
+
+
+def test_agents_and_replies_do_not_import_transport_placement_or_freeswitch() -> None:
+    assert _violations(("agents", "replies"), FORBIDDEN_NEUTRAL) == []
 
 
 def test_no_voice_framework_installed() -> None:

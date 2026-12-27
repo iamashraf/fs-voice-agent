@@ -19,10 +19,12 @@ from aiohttp import web
 from fsva.agents import load_agent
 from fsva.clock import RealClock
 from fsva.metrics.log import setup_logging
+from fsva.registry import load_plugins
 from fsva.session.session import SessionSettings
 from fsva.turn.endpoint import TurnSettings
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers, scripted_providers
+from fsva.worker.transports import select_transport
 from fsva.worker.worker import Worker, WorkerConfig
 
 
@@ -63,6 +65,7 @@ def _turn(env: dict[str, str]) -> TurnSettings:
 
 
 async def _serve(env: dict[str, str]) -> None:
+    load_plugins(env)  # before the agents, providers and transport are looked up by name
     log = logging.getLogger("fsva.worker")
     transcripts = env.get("FSVA_LOG_TRANSCRIPTS") == "1"
     if transcripts:
@@ -76,7 +79,13 @@ async def _serve(env: dict[str, str]) -> None:
     if fake:
         log.warning("providers FAKE: scripted STT and LLM, tone TTS. No models are used.")
     providers = scripted_providers(RealClock()) if fake else local_providers(env)
-    worker = Worker(config, providers, settings=SessionSettings(log_transcripts=transcripts), turn=_turn(env))
+    worker = Worker(
+        config,
+        providers,
+        settings=SessionSettings(log_transcripts=transcripts),
+        turn=_turn(env),
+        transport=select_transport(env),
+    )
     runner = web.AppRunner(worker.app())
     await runner.setup()
     host, port = env.get("FSVA_WORKER_HOST", "127.0.0.1"), int(env.get("FSVA_WORKER_PORT", "8765"))

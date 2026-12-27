@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
-from fsva.agents.definition import Agent, ToolContext
+from fsva.agents.definition import Agent, ToolContext, transfer_target
 from fsva.providers.base import LanguageModel, TokenDelta
 from fsva.replies.untrusted import UNTRUSTED_PREAMBLE, untrusted, wrap_callers
 
@@ -153,6 +153,6 @@ agent = Agent(
     name="login_help",
     instructions="You help callers who cannot log in.",
     greeting="Hi, I can help you log in. What is your username?",
-    transfer_to={"person": "fsva_to_support"},
+    transfer_to={"person": transfer_target()},
     engine=build_graph(),
 )

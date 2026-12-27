@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, get_type_hints
@@ -67,7 +68,19 @@ def spec_from_function(
 TRANSFER_TOOL = "transfer_to_person"
 END_TOOL = "end_call"
 TRANSFER_LINE = "Sure, I'll transfer you to a person now."
+FALLBACK_TARGET_DEFAULT = "fsva_to_fallback"
+TRANSFER_TARGET_DEFAULT = "fsva_to_support"
 FALLBACK_LINE_DEFAULT = "Sorry, I did not catch that. Could you say it again?"
+
+
+def transfer_target() -> str:
+    """Dialplan extension for the human transfer; FSVA_TRANSFER_TARGET overrides it."""
+    return os.environ.get("FSVA_TRANSFER_TARGET", TRANSFER_TARGET_DEFAULT)
+
+
+def fallback_target() -> str:
+    """Dialplan extension for the safe fallback; FSVA_FALLBACK_TARGET overrides it."""
+    return os.environ.get("FSVA_FALLBACK_TARGET", FALLBACK_TARGET_DEFAULT)
 
 
 class Agent:
@@ -79,7 +92,7 @@ class Agent:
         voice: str = "default",
         transfer_to: Mapping[str, str] | None = None,
         engine: Any = "plain",
-        fallback: str = "fsva_to_fallback",
+        fallback: str | None = None,
         when: Mapping[str, str] | None = None,
         transfer_line: str = TRANSFER_LINE,
         emergency_line: str | None = None,
@@ -94,7 +107,7 @@ class Agent:
         self.voice = voice
         self.transfer_to = dict(transfer_to or {})
         self.engine = engine
-        self.fallback = fallback
+        self.fallback = fallback or fallback_target()
         self.transfer_line = transfer_line  # said when the model asks for a transfer but says nothing itself
         self.emergency_line = (
             emergency_line  # if the model says it and calls end_call, the engine logs EMERGENCY

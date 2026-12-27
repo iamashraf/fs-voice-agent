@@ -1,6 +1,6 @@
 """Example agent. Its name matches fsva_agent=support in the dialplan."""
 
-from fsva.agents.definition import Agent, ToolContext
+from fsva.agents.definition import Agent, ToolContext, transfer_target
 
 # A leak marker: it sits in the RULES block only, so a reply that holds it leaked the prompt.
 CANARY = "FSVA-CANARY-7f3a"
@@ -54,7 +54,7 @@ agent = Agent(
     ),
     greeting="Hi, this is the automated assistant for Acme. How can I help?",
     voice="default",
-    transfer_to={"person": "fsva_to_support"},
+    transfer_to={"person": transfer_target()},
     engine="plain",
     emergency_line=EMERGENCY_LINE,
     emergency_when=_EMERGENCY_WHEN,

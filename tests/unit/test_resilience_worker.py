@@ -18,6 +18,7 @@ from fsva.transport.earshot import EarshotCall
 from fsva.worker import main as worker_main
 from fsva.worker import worker as worker_mod
 from fsva.worker.factory import fake_providers
+from fsva.worker.transports import EarshotTransport
 from fsva.worker.worker import Worker, WorkerConfig
 
 CAFE = "caf" + chr(0xE9)
@@ -115,6 +116,7 @@ async def test_calls_entry_is_gone_even_when_close_raises(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(live.call, "close", bad_close)
     await asyncio.sleep(0)
+    assert isinstance(live.call, EarshotCall)
     live.call._end(EndReason.HANGUP)
     await asyncio.wait({live.task}, timeout=2)
     assert w.calls == {}
@@ -135,7 +137,8 @@ async def test_failed_attach_does_not_leak_the_socket_entry(monkeypatch: pytest.
         except Exception:
             pass
         await asyncio.sleep(0.05)
-        assert w._sockets == set()
+        assert isinstance(w._transport, EarshotTransport)
+        assert w._transport.sockets == set()
 
 
 def test_worker_id_defaults_to_the_hostname(monkeypatch: pytest.MonkeyPatch) -> None:
