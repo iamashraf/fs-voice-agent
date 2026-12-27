@@ -1,4 +1,4 @@
-"""Call transports the worker can run on: name -> factory. FSVA_TRANSPORT picks one (default earshot)."""
+"""Call transports the worker can run on: name -> factory. FSVA_TRANSPORT picks one (default DEFAULT_TRANSPORT)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ class TransportCall(CallAudio, CallControl, Protocol):
 
 
 class Transport(Protocol):
+    path: str  # the URL path its media arrives on; the worker's default public URL ends with it
+
     def new_call(self, info: CallInfo, clock: Clock) -> TransportCall: ...
 
     def routes(self, app: web.Application, admit: Admit, log: logging.Logger) -> None:
@@ -46,7 +48,9 @@ class _AioSocket:
 
 
 class EarshotTransport:
-    """mod_earshot: FreeSWITCH connects a WebSocket to /earshot with the reservation token."""
+    """mod_earshot: FreeSWITCH connects a WebSocket to its path with the reservation token."""
+
+    path = "/earshot"
 
     def __init__(self) -> None:
         self.sockets: set[web.WebSocketResponse] = set()
@@ -82,13 +86,19 @@ class EarshotTransport:
             for ws in list(self.sockets):
                 await ws.close(code=WSCloseCode.GOING_AWAY, message=b"worker shutdown")
 
-        app.router.add_get("/earshot", earshot)
+        app.router.add_get(self.path, earshot)
         app.on_shutdown.append(close_sockets)
 
 
 TRANSPORTS: Registry[Callable[[], Transport]] = Registry("transport")
 TRANSPORTS.register("earshot", EarshotTransport)
+DEFAULT_TRANSPORT = "earshot"
 
 
 def select_transport(env: Mapping[str, str]) -> Transport:
-    return select(TRANSPORTS, "FSVA_TRANSPORT", "earshot", env)()
+    return select(TRANSPORTS, "FSVA_TRANSPORT", DEFAULT_TRANSPORT, env)()
+
+
+def default_public_url(env: Mapping[str, str] | None = None) -> str:
+    """Where the dialplan reaches this worker when FSVA_PUBLIC_URL is unset: the selected transport's path."""
+    return "ws://host.containers.internal:8765" + select_transport(env or {}).path

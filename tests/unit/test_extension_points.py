@@ -181,6 +181,8 @@ class _ToyCall:
 
 
 class _ToyTransport:
+    path = "/toy"
+
     def __init__(self) -> None:
         self.calls: list[_ToyCall] = []
 
@@ -369,3 +371,90 @@ def test_the_local_end_reason_values_match_the_transport_enum() -> None:
     from fsva.transport.base import EndReason
 
     assert set(END_REASONS) == {r.value for r in EndReason}
+
+
+class _SocketToy(_ToyTransport):
+    """Serves one WebSocket route on its declared path; a connection is admitted like mod_earshot's."""
+
+    def routes(self, app: Any, admit: Any, log: Any) -> None:
+        from aiohttp import web
+
+        async def handler(request: web.Request) -> web.StreamResponse:
+            token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+            if admit(request.headers.get("X-Channel-UUID", ""), token) is None:
+                return web.Response(status=401)
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for _ in ws:
+                pass
+            return ws
+
+        app.router.add_get(self.path, handler)
+
+
+async def test_the_selected_transport_declares_the_route_the_worker_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    import aiohttp
+    from aiohttp.test_utils import TestServer
+
+    from fsva.clock import RealClock
+    from fsva.worker.factory import fake_providers
+    from fsva.worker.transports import TRANSPORTS, select_transport
+    from fsva.worker.worker import Worker, WorkerConfig
+
+    toy = _SocketToy()
+    _isolated(monkeypatch, TRANSPORTS)
+    TRANSPORTS.register("toy", lambda: toy)
+    worker = Worker(
+        WorkerConfig(static_token="tok"),
+        fake_providers(RealClock()),
+        transport=select_transport({"FSVA_TRANSPORT": "toy"}),
+    )
+    server = TestServer(worker.app())
+    await server.start_server()
+    try:
+        async with aiohttp.ClientSession() as http:
+            headers = {"Authorization": "Bearer tok", "X-Channel-UUID": "u-toy"}
+            ws = await http.ws_connect(server.make_url("/toy"), headers=headers)
+            for _ in range(100):
+                if "u-toy" in worker.calls:
+                    break
+                await asyncio.sleep(0.02)
+            assert "u-toy" in worker.calls and toy.calls[0] is worker.calls["u-toy"].call
+            with pytest.raises(aiohttp.WSServerHandshakeError) as e:
+                await http.ws_connect(server.make_url("/earshot"), headers=headers)
+            assert e.value.status == 404
+            toy.calls[0].fake.hangup()
+            await ws.close()
+            for _ in range(100):
+                if not worker.calls:
+                    break
+                await asyncio.sleep(0.02)
+    finally:
+        await server.close()
+
+
+def test_the_default_route_and_public_url_come_from_the_default_transport() -> None:
+    from fsva.worker.transports import default_public_url, select_transport
+    from fsva.worker.worker import WorkerConfig
+
+    path = select_transport({}).path
+    assert path == "/earshot"
+    assert default_public_url().endswith(path) and WorkerConfig().public_url == default_public_url()
+
+
+async def test_the_earshot_transport_serves_the_path_it_declares() -> None:
+    from aiohttp import web
+
+    from fsva.worker.transports import EarshotTransport
+
+    t = EarshotTransport()
+    t.path = "/moved"
+    app = web.Application()
+    t.routes(app, lambda uuid, token: None, logging.getLogger("t"))
+    assert [r.resource.canonical for r in app.router.routes() if r.resource and r.method == "GET"] == [
+        "/moved"
+    ]

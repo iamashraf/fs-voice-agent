@@ -1,4 +1,4 @@
-"""Agent worker: accepts mod_earshot WebSockets, one Session per call (spec section 8).
+"""Agent worker: accepts the selected transport's call sockets, one Session per call (spec section 8).
 
 A socket is accepted only if its token and X-Channel-UUID match a reservation (or, in
 no-dispatcher mode, the static token). If the socket closes without stop the session is
@@ -26,7 +26,7 @@ from fsva.session.session import Session, SessionSettings
 from fsva.transport.base import CallInfo
 from fsva.turn.endpoint import TurnSettings
 from fsva.worker.factory import Providers, build_session
-from fsva.worker.transports import TRANSPORTS, Transport, TransportCall
+from fsva.worker.transports import Transport, TransportCall, default_public_url, select_transport
 
 PROM_HEADERS = {"Content-Type": "text/plain; version=0.0.4; charset=utf-8"}
 CallEndedHook = Callable[[str, str, dict[str, Any]], Awaitable[None]]
@@ -35,7 +35,7 @@ CallEndedHook = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 @dataclass(frozen=True)
 class WorkerConfig:
     worker_id: str = "w1"
-    public_url: str = "ws://host.containers.internal:8765/earshot"
+    public_url: str = field(default_factory=default_public_url)
     capacity: int = 20
     agents: tuple[str, ...] = ("support",)
     static_token: str | None = None  # no-dispatcher mode
@@ -75,7 +75,7 @@ class Worker:
         self._clock = clock or RealClock()
         self._settings = settings
         self._turn = turn
-        self._transport = transport or TRANSPORTS.get("earshot")()
+        self._transport = transport or select_transport({})
         self.metrics = WorkerMetrics()
         self._log = logging.getLogger(f"{LOGGER}.worker.{id(self):x}")  # sessions log here too
         self._log.setLevel(logging.INFO)  # so metrics see events even when the root level is higher

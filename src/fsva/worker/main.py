@@ -24,7 +24,7 @@ from fsva.session.session import SessionSettings
 from fsva.turn.endpoint import TurnSettings
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers, scripted_providers
-from fsva.worker.transports import select_transport
+from fsva.worker.transports import default_public_url, select_transport
 from fsva.worker.worker import Worker, WorkerConfig
 
 
@@ -41,7 +41,7 @@ def _config(env: dict[str, str], static_token: str | None) -> WorkerConfig:
             raise SystemExit(f"FSVA_AGENTS: cannot load agent {name!r}: {e}") from e
     return WorkerConfig(
         worker_id=env.get("FSVA_WORKER_ID") or socket.gethostname(),  # not "w1": replicas must differ
-        public_url=env.get("FSVA_PUBLIC_URL", "ws://host.containers.internal:8765/earshot"),
+        public_url=env.get("FSVA_PUBLIC_URL") or default_public_url(env),
         capacity=int(env.get("FSVA_CAPACITY", "8")),
         agents=agents,
         static_token=static_token,
