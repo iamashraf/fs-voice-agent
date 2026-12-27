@@ -23,6 +23,9 @@ def _no_reason(action: CallAction, agent: Agent) -> tuple[Reason, dict[str, Any]
     return None
 
 
+END_REASONS = ("hangup", "transferred", "lost", "error")  # EndReason values; a test keeps them equal
+
+
 @dataclass(frozen=True)
 class ActionSpec:
     run: Callable[[CallControl, str | None, Agent], Awaitable[None]]
@@ -31,6 +34,10 @@ class ActionSpec:
         _no_reason  # logged before run
     )
     on_refused_speak_goodbye: bool = False  # run raised: say goodbye and hang up instead of waiting
+
+    def __post_init__(self) -> None:  # at registration, so a typo never surfaces after run succeeded
+        if self.end_reason is not None and self.end_reason not in END_REASONS:
+            raise ValueError(f"end_reason must be one of {', '.join(END_REASONS)}")
 
 
 async def _transfer(control: CallControl, destination: str | None, agent: Agent) -> None:
@@ -50,3 +57,15 @@ def _transfer_reason(action: CallAction, agent: Agent) -> tuple[Reason, dict[str
 ACTIONS: Registry[ActionSpec] = Registry("call action")
 ACTIONS.register("transfer", ActionSpec(_transfer, "transferred", _transfer_reason, True))
 ACTIONS.register("hangup", ActionSpec(_hangup))
+
+
+def spec_for(kind: str) -> ActionSpec:
+    """The registered spec; an unknown kind gets one that hangs up, then fails, so the call is never left open."""
+    if kind in ACTIONS.names():
+        return ACTIONS.get(kind)
+
+    async def hang_up(control: CallControl, destination: str | None, agent: Agent) -> None:
+        await control.hangup()
+        raise ValueError(f"unknown call action {kind!r}")
+
+    return ActionSpec(hang_up)

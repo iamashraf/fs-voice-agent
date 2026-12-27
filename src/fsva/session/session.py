@@ -22,7 +22,7 @@ from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
 from fsva.reasons import Reason, log_reason
-from fsva.replies.actions import ACTIONS, ActionSpec
+from fsva.replies.actions import ActionSpec, spec_for
 from fsva.replies.base import (
     CallAction,
     Message,
@@ -640,9 +640,9 @@ class Session:
         log_event(
             self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=action.destination
         )
-        spec: ActionSpec | None = None  # stays None for an unknown kind: handled as a failed action
+        spec: ActionSpec | None = None  # None only if the lookup itself failed
         try:
-            spec = ACTIONS.get(action.kind)
+            spec = spec_for(action.kind)
             if why := spec.reason(action, self.agent):
                 log_reason(self._log, why[0], call_id=self.call_id, **why[1])
             await spec.run(self.control, action.destination, self.agent)

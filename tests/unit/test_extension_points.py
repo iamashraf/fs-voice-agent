@@ -306,6 +306,7 @@ async def test_an_unregistered_call_action_is_logged_and_does_not_crash(
     with caplog.at_level(logging.INFO):
         rig = await _action_rig(monkeypatch, "no_such_action")
     assert [r for r in caplog.records if getattr(r, "fsva_event", "") == "call_action_failed"]
+    assert rig.control.hangups == 1  # fail closed: the call is never left open
     assert rig.task.result() is EndReason.HANGUP
 
 
@@ -320,3 +321,51 @@ async def test_a_failed_action_does_not_set_its_end_reason(monkeypatch: pytest.M
     ACTIONS.register("toy_fail", ActionSpec(run, end_reason="transferred"))
     rig = await _action_rig(monkeypatch, "toy_fail")
     assert rig.task.result() is EndReason.HANGUP
+
+
+async def test_a_successful_transfer_ends_the_session_as_transferred(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fsva.transport.base import EndReason
+    from fsva.transport.fake import FakeCallControl
+
+    async def quiet_transfer(self: FakeCallControl, destination: str) -> None:
+        self.transfers.append(destination)  # unlike the fake, no end event: the session's own reason shows
+
+    monkeypatch.setattr(FakeCallControl, "transfer", quiet_transfer)
+    rig = await _action_rig(monkeypatch, "transfer")
+    assert rig.control.transfers == ["x"]
+    assert rig.task.result() is EndReason.TRANSFERRED
+
+
+async def test_a_toy_action_with_a_valid_end_reason_ends_the_session_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fsva.replies.actions import ACTIONS, ActionSpec
+    from fsva.transport.base import EndReason
+
+    async def run(control: Any, destination: str | None, agent: Agent) -> None: ...
+
+    _isolated(monkeypatch, ACTIONS)
+    ACTIONS.register("toy_end", ActionSpec(run, end_reason="error"))
+    rig = await _action_rig(monkeypatch, "toy_end")
+    assert rig.task.result() is EndReason.ERROR
+
+
+@pytest.mark.parametrize("bad", ["Transferred", "", "bye", "TRANSFERRED"])
+def test_registering_an_action_with_an_unknown_end_reason_is_refused(
+    bad: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fsva.replies.actions import ACTIONS, ActionSpec
+
+    async def run(control: Any, destination: str | None, agent: Agent) -> None: ...
+
+    _isolated(monkeypatch, ACTIONS)
+    with pytest.raises(ValueError, match="end_reason"):
+        ACTIONS.register("toy_bad", ActionSpec(run, end_reason=bad))
+    assert "toy_bad" not in ACTIONS.names()
+
+
+def test_the_local_end_reason_values_match_the_transport_enum() -> None:
+    from fsva.replies.actions import END_REASONS
+    from fsva.transport.base import EndReason
+
+    assert set(END_REASONS) == {r.value for r in EndReason}
