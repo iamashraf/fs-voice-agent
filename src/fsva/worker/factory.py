@@ -198,13 +198,14 @@ def local_providers(env: Mapping[str, str]) -> Providers:
     """Local default: no keys. FSVA_STT/LLM/TTS/VAD pick each piece by registered name."""
     stt, llm = select(STT, "FSVA_STT", "whisper", env)(env), select(LLM, "FSVA_LLM", "ollama", env)(env)
     tts, vad = select(TTS, "FSVA_TTS", "kokoro", env)(env), select(VAD, "FSVA_VAD", "silero", env)(env)
-    logging.getLogger("fsva.worker").warning(
-        "providers stt=%s llm=%s tts=%s vad=%s",
-        env.get("FSVA_STT", "whisper"),
-        env.get("FSVA_LLM", "ollama"),
-        env.get("FSVA_TTS", "kokoro"),
-        env.get("FSVA_VAD", "silero"),
-    )
     # load and warm now: a model load or first-use setup inside the first call would stall it
-    warm_up(*[m for m in (stt(), tts()) if hasattr(m, "warm")])
+    stt_m, tts_m, vad_m = stt(), tts(), vad()
+    logging.getLogger("fsva.worker").warning(  # classes, not names: a fallback may have replaced the choice
+        "providers stt=%s llm=%s tts=%s vad=%s",
+        type(stt_m).__name__,
+        env.get("FSVA_LLM", "ollama"),
+        type(tts_m).__name__,
+        type(vad_m).__name__,
+    )
+    warm_up(*[m for m in (stt_m, tts_m) if hasattr(m, "warm")])
     return with_deadlines(Providers(stt=stt, llm=llm, tts=tts, vad=vad), RealClock(), env)
