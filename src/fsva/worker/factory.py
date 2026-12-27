@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from fsva.agents.definition import Agent
-from fsva.clock import Clock
+from fsva.clock import Clock, RealClock
 from fsva.providers.base import LanguageModel, SpeechToText, TextToSpeech
+from fsva.providers.deadline import DeadlineStt, DeadlineTts
 from fsva.providers.fakes import FakeLlm, FakeStt, FakeTts, RuleLlm, ScriptedStt
 from fsva.replies.base import ReplyEngine
 from fsva.replies.plain import PlainReplyEngine
@@ -84,6 +86,30 @@ def build_session(  # noqa: PLR0913  composition root: it wires every collaborat
     )
 
 
+def _limit(env: Mapping[str, str], name: str, default: float) -> float:
+    raw = env.get(name, str(default))
+    try:
+        v = float(raw)
+    except ValueError:
+        v = 0.0
+    if not math.isfinite(v) or v <= 0:
+        raise SystemExit(f"{name} must be a number above 0, got {raw!r}")
+    return v
+
+
+def with_deadlines(p: Providers, clock: Clock, env: Mapping[str, str]) -> Providers:
+    """Wrap STT and TTS so a hung model call ends in an error the session handles, not in silence."""
+    stt_s = _limit(env, "FSVA_STT_TIMEOUT_S", 8.0)
+    tts_s = _limit(env, "FSVA_TTS_TIMEOUT_S", 8.0)
+    stt, tts = p.stt, p.tts
+    return Providers(
+        stt=lambda: DeadlineStt(stt(), clock, stt_s),
+        llm=p.llm,
+        tts=lambda: DeadlineTts(tts(), clock, tts_s),
+        vad=p.vad,
+    )
+
+
 def local_providers(env: dict[str, str]) -> Providers:
     """Local default: no keys. FSVA_STT/LLM/TTS/VAD pick each piece; fallbacks are labelled in logs."""
     from fsva.providers.local import KokoroTts, OllamaLlm, SayTts, WhisperStt, warm_up
@@ -116,11 +142,15 @@ def local_providers(env: dict[str, str]) -> Providers:
     if use_kokoro:
         warming.append(KokoroTts(kokoro, voices))
     warm_up(*warming)
-    return Providers(
-        stt=lambda: WhisperStt(stt_model, cpu_threads=threads),
-        llm=lambda: OllamaLlm(llm_model, ollama),
-        tts=(lambda: KokoroTts(kokoro, voices, env.get("FSVA_KOKORO_VOICE", "af_heart")))
-        if use_kokoro
-        else SayTts,
-        vad=(lambda: SileroVad(silero)) if use_silero else EnergyVad,
+    return with_deadlines(
+        Providers(
+            stt=lambda: WhisperStt(stt_model, cpu_threads=threads),
+            llm=lambda: OllamaLlm(llm_model, ollama),
+            tts=(lambda: KokoroTts(kokoro, voices, env.get("FSVA_KOKORO_VOICE", "af_heart")))
+            if use_kokoro
+            else SayTts,
+            vad=(lambda: SileroVad(silero)) if use_silero else EnergyVad,
+        ),
+        RealClock(),
+        env,
     )

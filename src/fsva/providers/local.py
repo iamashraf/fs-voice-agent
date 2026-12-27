@@ -24,13 +24,34 @@ from fsva.audio import resample
 from fsva.metrics.log import log_event
 from fsva.providers.base import ChatMessage, LlmEvent, TokenDelta, ToolCallRequest, ToolSchema
 
-_POOL = ThreadPoolExecutor(
-    max_workers=int(os.environ.get("FSVA_MODEL_THREADS", "4")), thread_name_prefix="fsva-model"
-)
+
+def _pool_size(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise ValueError(f"{name} must be an integer of 1 or more, got {raw!r}")
+    return n
 
 
-async def _in_thread(fn: Any, *args: Any, **kwargs: Any) -> Any:
-    return await asyncio.get_running_loop().run_in_executor(_POOL, functools.partial(fn, *args, **kwargs))
+# Separate pools: a queued Whisper job must not delay another call's first audio. The defaults keep
+# the old total of 4 and are not load tested. Each Whisper job also uses FSVA_WHISPER_THREADS cores.
+_STT_POOL = ThreadPoolExecutor(max_workers=_pool_size("FSVA_STT_THREADS", 2), thread_name_prefix="fsva-stt")
+_TTS_POOL = ThreadPoolExecutor(max_workers=_pool_size("FSVA_TTS_THREADS", 2), thread_name_prefix="fsva-tts")
+
+
+async def _in_pool(pool: ThreadPoolExecutor, fn: Any, *args: Any, **kwargs: Any) -> Any:
+    return await asyncio.get_running_loop().run_in_executor(pool, functools.partial(fn, *args, **kwargs))
+
+
+async def _in_stt(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    return await _in_pool(_STT_POOL, fn, *args, **kwargs)
+
+
+async def _in_tts(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    return await _in_pool(_TTS_POOL, fn, *args, **kwargs)
 
 
 @functools.cache
@@ -75,7 +96,7 @@ class WhisperStt:
         audio = np.frombuffer(pcm16k, dtype="<i2").astype(np.float32) / 32768.0
         if audio.size < 1600:
             return ""
-        text: str = await _in_thread(self._run, audio)
+        text: str = await _in_stt(self._run, audio)
         return text
 
     def _run(self, audio: np.ndarray) -> str:
@@ -175,7 +196,7 @@ class KokoroTts:
         self._tts.create("Warm up.", voice=self._voice, speed=self._speed, lang="en-us")
 
     async def speak(self, text: str) -> AsyncIterator[bytes]:
-        samples, rate = await _in_thread(
+        samples, rate = await _in_tts(
             self._tts.create, text, voice=self._voice, speed=self._speed, lang="en-us"
         )
         pcm = (np.clip(np.asarray(samples), -1.0, 1.0) * 32767).astype("<i2").tobytes()
