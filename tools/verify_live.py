@@ -314,6 +314,7 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="leave the stack running afterwards")
     a = ap.parse_args()
     run(["scripts/init_env.sh"], check=True)
+    run(["env", f"ENGINE={ENGINE}", "freeswitch/base/build.sh", "--if-missing"], timeout=3600, check=True)
     print(f"engine: {ENGINE}; building and starting the stack", flush=True)
     try:
         up = compose("up", "-d", "--build", timeout=1800)

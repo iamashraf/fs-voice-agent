@@ -1,0 +1,21 @@
+# Smoke test and layer attach point. Needs FS_ESL_PASSWORD (any value, not stored anywhere).
+#   FS_ESL_PASSWORD=$(openssl rand -hex 8) podman compose --profile base up -d
+services:
+  base:
+    profiles: ["base"]
+    image: localhost/fs-base:smoke
+    build: {context: ., dockerfile: Containerfile, target: fs-smoke}
+    environment:
+      FS_ESL_PASSWORD: ${FS_ESL_PASSWORD:?set FS_ESL_PASSWORD}
+    command: ["freeswitch", "-nonat", "-nf", "-nort", "-np", "-c"]
+  # A layer builds FROM the base and adds its own module and conf. Copy this service, set build.context
+  # to the layer directory and pass FS_BASE=localhost/fs-base:1.11.5 as a build arg.
+  layer:
+    profiles: ["layer"]
+    image: localhost/fs-layer:dev
+    build:
+      context: .
+      dockerfile: Containerfile
+      args: {FS_BASE: "localhost/fs-base:1.11.5"}
+    environment:
+      FS_ESL_PASSWORD: ${FS_ESL_PASSWORD:?set FS_ESL_PASSWORD}

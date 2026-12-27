@@ -119,7 +119,7 @@ Diagrams of the components, session states and main paths are in [docs/flows.md]
 
 | Written in this repo | Used as is |
 |---|---|
-| Session actor that owns each call | FreeSWITCH 1.11.4 |
+| Session actor that owns each call | FreeSWITCH 1.11.5 |
 | Turn-taking and end-of-turn rules | mod_earshot v0.4.5 (audio over WebSocket) |
 | Interruption and heard-text history | Silero VAD |
 | Dispatcher and call placement | faster-whisper |

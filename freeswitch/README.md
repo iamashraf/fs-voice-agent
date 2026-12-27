@@ -1,21 +1,22 @@
 # FreeSWITCH side of the voice-agent prototype
 
-FreeSWITCH 1.11.4 with mod_earshot, mod_lua and mod_curl, built from pinned commits with no SignalWire token. It answers a call, asks a dispatcher for a worker, streams the audio to that worker over a WebSocket, and falls back to a tone if no worker connects.
+FreeSWITCH 1.11.5 with mod_earshot, mod_lua and mod_curl, built from pinned commits with no SignalWire token. It answers a call, asks a dispatcher for a worker, streams the audio to that worker over a WebSocket, and falls back to a tone if no worker connects.
 
-Status: built and run on a podman machine (macOS, libkrun, arm64). Against this image, `make verify-live` passed 20 of 20 checks on 2026-12-25 (the compose stack, see ../docs/real-call.md). `uv run pytest -m live` (a standalone container, below) has not been re-run since the llama3.1:8b default change, so no pass count is claimed.
+Status: built and run on a podman machine (macOS, libkrun, arm64). `make verify-live` passed 18 of 18 groups on 2026-12-26 on FreeSWITCH 1.11.5 from the shared base, fake providers (the compose stack, see ../docs/real-call.md). The 2026-12-25 run was on 1.11.4 with patch 3248. `uv run pytest -m live` (a standalone container, below) has not been re-run since the llama3.1:8b default change, so no pass count is claimed.
 
 ## Build and run
 
 Whole stack, from the repo root:
 
 ```sh
-scripts/init_env.sh && podman compose up -d --build     # builds fsva-freeswitch:1.11.4
+scripts/init_env.sh && podman compose up -d --build     # builds fsva-freeswitch:1.11.5 (and the base, if missing: make up)
 ```
 
 Image alone, for the live tests below:
 
 ```sh
-podman build --network=host -t fsva-freeswitch:1.11.4 -f freeswitch/Containerfile freeswitch
+freeswitch/base/build.sh --if-missing   # shared base localhost/fs-base:1.11.5, see base/README.md
+podman build --network=host -t fsva-freeswitch:1.11.5 -f freeswitch/Containerfile freeswitch
 ```
 
 `--network=host` on the build: on the test machine apt ran at a few KB/s over the build bridge network and at full speed with host networking.
@@ -28,7 +29,7 @@ The tests run a worker in-process on the host and make FreeSWITCH call itself: l
 
    ```sh
    scripts/init_env.sh
-   podman run -d -t --name fsva-c1-freeswitch --env-file .env -e FSVA_EXT_IP=auto fsva-freeswitch:1.11.4
+   podman run -d -t --name fsva-c1-freeswitch --env-file .env -e FSVA_EXT_IP=auto fsva-freeswitch:1.11.5
    ```
 
 2. Run the tests with the root `.env` plus host paths. `.env` points Ollama and Silero at compose locations that do not exist on the host.
@@ -58,12 +59,13 @@ podman exec fsva-c1-freeswitch sh -c "fs_cli -p \"\$FSVA_ESL_PASSWORD\" -x 'orig
 
 | File | Purpose |
 |---|---|
-| `Containerfile` | spandsp, sofia-sip, FreeSWITCH v1.11.4 (patched), libwebsockets, then mod_earshot. Runs as uid 10001. |
+| `Containerfile` | From the shared base (FreeSWITCH v1.11.5, unpatched), adds libwebsockets and mod_earshot. Runs as uid 10001. |
+| `base/` | Vendored copy of the shared FreeSWITCH base recipe (check with `base/verify-vendor.sh base`). |
 | `conf/freeswitch.xml` | Modules, event socket, ACL, sofia profile `fsva` on UDP 5080, Lua hook, dialplan. |
 | `scripts/fsva_place.lua` | Ext 5000: ask the dispatcher, start the stream, check it, retry once, fall back. |
 | `scripts/fsva_direct.lua` | Ext 5001: start the stream on `FSVA_WORKER_URL` with `FSVA_WORKER_TOKEN`, no dispatcher. |
 | `scripts/fsva_on_error.lua` | On `earshot::error` with reason `gave_up` for a connected call: transfer to fallback. |
-| `patches/` | The FreeSWITCH #3248 patch and its origin. |
+| `patches/` | The FreeSWITCH #3248 patch and its origin. Not applied now. The base has an optional `fs-base:1.11.5-3248` target with its own copy of the patch. |
 
 ## Call flow
 
@@ -106,9 +108,10 @@ FreeSWITCH v1.11.4 (`signalwire/freeswitch@v1.11.4`):
 - A channel variable lookup falls back to the global variables (`switch_channel.c:974-1006`), so the default `fsva_test_wav` is overridden by an originate variable of the same name.
 - The dialplan executor logs the expanded app data at INFO (`switch_core_session.c:2904-2909`) and adds it to the CHANNEL_EXECUTE event (`2946-2954`).
 - Lua binding names and argument counts used by the scripts exist in `mod_lua_wrap.cpp` (`API::executeString` 3664, `CoreSession::transfer` 7674, `sleep` 7924, `ready` 8055, `execute` 8182, `getGlobalVariable` 3262).
-- Debian trixie has `liblua5.3-dev`, `liblua5.3-0`, `libopus-dev` and `libopus0` (packages.debian.org/trixie).
+- Debian 12 (the base) has `liblua5.3-dev`, `liblua5.3-0`, `libopus-dev` and `libopus0`; the base build installs them.
 
 ## Not verified
 
+- The base is FreeSWITCH 1.11.5 without patch 3248, so the flush fix fsva had on 1.11.4 is gone for now: a media bug added on a live call can discard queued inbound RTP.
 - A SIP phone from the host or LAN (needs published ports and `ext-sip-ip`/`ext-rtp-ip`).
 - `uuid_getvar` of an unset variable returns `_undef_` (`mod_commands.c:6263-6306`), so the hook treats anything but `connected` as not connected. Read in source, not seen live.

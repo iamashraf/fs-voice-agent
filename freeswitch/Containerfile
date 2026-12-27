@@ -1,73 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-# No SignalWire token: spandsp, sofia-sip, FreeSWITCH and libwebsockets are built from
-# pinned commits, then mod_earshot is built against that FreeSWITCH.
+# FreeSWITCH comes from the shared base image (freeswitch/base, built by base/build.sh): FreeSWITCH v1.11.5,
+# sofia-sip and spandsp from pinned commits. This file adds libwebsockets and mod_earshot (pinned) and the runtime user.
 #
-#   podman build -t fsva-freeswitch:1.11.4 -f freeswitch/Containerfile freeswitch
+#   freeswitch/base/build.sh --if-missing && podman build -t fsva-freeswitch:1.11.5 -f freeswitch/Containerfile freeswitch
 #
-# DEBIAN is pinned by tag and multi-arch index digest. To refresh it, read the new digest with
-#   podman manifest inspect docker.io/library/debian:trixie-slim   (or: docker buildx imagetools inspect ...)
-# A new digest rebuilds everything below, FreeSWITCH included.
+# Known limit: the base is built WITHOUT FreeSWITCH patch 3248, so a media bug added on a live call can still
+# discard queued inbound RTP (the flush fix fsva had on 1.11.4). Use FS_BASE=localhost/fs-base:1.11.5-3248 for it.
+#
+# DEBIAN must be the base's Debian (same digest, see base/Containerfile) so the runtime libraries match.
 #
 # hadolint global ignore=DL3008,DL3003,DL4006,SC2016
 # DL3008: the base is pinned by digest, and Debian mirrors drop superseded versions, so apt pins break builds.
 # DL3003: each cd goes into a tmpfs mount that exists only inside its RUN.
 # DL4006: the only pipes feed grep -q from git ls-remote; an empty or failed listing still fails the RUN.
 # SC2016: the fetch helper is written with a literal $1, $2 and $3 on purpose.
-ARG DEBIAN=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG DEBIAN=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+ARG FS_BASE=localhost/fs-base:1.11.5
 
-FROM ${DEBIAN} AS fsbase
+FROM ${FS_BASE} AS fsbase
 # Full commit ids, so git verifies what it fetches.
-ARG FS_VERSION=v1.11.4
-ARG FS_COMMIT=795228ad43ecc8ebd679d15fc189e66de94c252a
 ARG LWS_VERSION=v4.5.8
 ARG LWS_COMMIT=fbb0baf6af9c4324f0f1591734c78b0089b599d4
-ARG SOFIA_COMMIT=6dce59d35535e6dd3945c7b0f76dbf1ba884202d
-ARG SPANDSP_COMMIT=8f1e1646bdec99eac5fd2cd92c35563f736b9b89
-
-# liblua5.3-dev: FreeSWITCH configure tries luajit, then lua5.3 (configure.ac:599). Install only
-# the 5.3 package so pkg-config finds lua5.3 and mod_lua builds against it.
-RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
-    apt-get update && apt-get install -y --no-install-recommends \
-      autoconf automake build-essential ca-certificates cmake git libtool libtool-bin pkg-config uuid-dev \
-      libcurl4-openssl-dev libedit-dev libjpeg-dev liblua5.3-dev libminiupnpc-dev libnatpmp-dev libpcre2-dev \
-      libsndfile1-dev libspeex-dev libspeexdsp-dev libsqlite3-dev libssl-dev libtiff-dev zlib1g-dev
-
-# fetch <dir> <url> <commit>
-RUN printf '%s\n' '#!/bin/sh' 'set -eu' 'git init -q "$1"' 'git -C "$1" fetch -q --depth 1 "$2" "$3"' \
-      'git -C "$1" checkout -q FETCH_HEAD' 'test "$(git -C "$1" rev-parse HEAD)" = "$3"' > /usr/local/bin/fetch \
- && chmod 755 /usr/local/bin/fetch
-
-RUN --mount=type=tmpfs,target=/usr/src \
-    fetch /usr/src/spandsp https://github.com/freeswitch/spandsp "$SPANDSP_COMMIT" \
- && cd /usr/src/spandsp \
- && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
-      || { tail -50 /usr/src/build.log; false; }; }
-
-RUN --mount=type=tmpfs,target=/usr/src \
-    fetch /usr/src/sofia-sip https://github.com/freeswitch/sofia-sip "$SOFIA_COMMIT" \
- && cd /usr/src/sofia-sip \
- && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
-      || { tail -50 /usr/src/build.log; false; }; }
-
-# signalwire/freeswitch#3248: without it, adding a media bug discards queued inbound RTP.
-# mod_earshot adds its media bug on a live call, so the fix matters. Drop when FS_VERSION includes it.
-# Outside /usr/src: the tmpfs below would hide it.
-COPY patches/freeswitch-3248.patch /tmp/flush-fix.patch
-
-# An empty conf directory keeps the vanilla config and its default passwords out.
-RUN --mount=type=tmpfs,target=/usr/src \
-    git ls-remote https://github.com/signalwire/freeswitch "refs/tags/$FS_VERSION" | grep -q "^$FS_COMMIT" \
- && fetch /usr/src/freeswitch https://github.com/signalwire/freeswitch "$FS_COMMIT" \
- && ldconfig \
- && cd /usr/src/freeswitch \
- && git apply /tmp/flush-fix.patch \
- && { { ./bootstrap.sh -j \
-        && printf '%s\n' applications/mod_commands applications/mod_curl applications/mod_dptools dialplans/mod_dialplan_xml \
-             endpoints/mod_loopback endpoints/mod_sofia event_handlers/mod_event_socket formats/mod_local_stream \
-             formats/mod_native_file formats/mod_sndfile formats/mod_tone_stream languages/mod_lua loggers/mod_console > modules.conf \
-        && ./configure --disable-core-odbc-support --disable-libvpx --disable-libyuv --without-png --without-freetype \
-        && make -j"$(nproc)" && mkdir -p /usr/local/freeswitch/conf && make install; } >/usr/src/build.log 2>&1 \
-      || { tail -80 /usr/src/build.log; false; }; }
 
 # lws build options; async DNS stays off (a use after free in this lws release).
 RUN --mount=type=tmpfs,target=/usr/src \
@@ -83,18 +36,11 @@ RUN --mount=type=tmpfs,target=/usr/src \
         && cmake --build /usr/src/lws/build -j"$(nproc)" && cmake --install /usr/src/lws/build; } >/usr/src/build.log 2>&1 \
       || { tail -50 /usr/src/build.log; false; }; }
 
-RUN printf '%s\n' /usr/local/freeswitch/lib > /etc/ld.so.conf.d/freeswitch.conf \
- && ldconfig
-
-ENV PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig
-
 # mod_earshot, pinned. cmake only prints a status line (no error) when freeswitch.pc is not found
 # and then builds nothing, so the build asserts that the .so exists.
 # EARSHOT_TESTS=OFF: the unit tests are not needed in the image. libopus-dev enables codec=opus.
 FROM fsbase AS earshot
 ARG EARSHOT_COMMIT=d1f274832abc77b699171c2b237c9fdb786e8682
-RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
-    apt-get update && apt-get install -y --no-install-recommends libopus-dev
 RUN --mount=type=tmpfs,target=/usr/src \
     fetch /usr/src/mod_earshot https://github.com/wiringai/mod_earshot "$EARSHOT_COMMIT" \
  && cd /usr/src/mod_earshot \
@@ -110,8 +56,8 @@ RUN --mount=type=tmpfs,target=/usr/src \
 FROM ${DEBIAN} AS runtime
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates libcurl4t64 libedit2 libjpeg62-turbo liblua5.3-0 libminiupnpc18 libnatpmp1t64 libopus0 \
-      libpcre2-8-0 libsndfile1 libspeex1 libspeexdsp1 libsqlite3-0 libssl3t64 libtiff6 libuuid1 zlib1g \
+      ca-certificates libcurl4 libedit2 libjpeg62-turbo liblua5.3-0 libminiupnpc17 libnatpmp1 libsrtp2-1 libldns3 libopus0 \
+      libpcre2-8-0 libsndfile1 libspeex1 libspeexdsp1 libsqlite3-0 libssl3 libtiff6 libuuid1 zlib1g \
  && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
  && groupadd -g 10001 freeswitch \
  && useradd -u 10001 -g 10001 -M -d /usr/local/freeswitch -s /usr/sbin/nologin freeswitch
@@ -125,6 +71,7 @@ COPY conf/ /usr/local/freeswitch/conf/
 COPY scripts/ /usr/local/freeswitch/scripts/
 RUN ldconfig \
  && cd /usr/local/freeswitch \
+ && ! ldd mod/*.so | grep "not found" \
  && test -f mod/mod_earshot.so && test -f mod/mod_lua.so && test -f mod/mod_curl.so \
  && mkdir -p cache db log recordings run storage \
  && chown freeswitch:freeswitch cache db log recordings run storage
@@ -138,4 +85,4 @@ CMD ["freeswitch", "-nonat", "-nf", "-nort", "-np", "-c"]
 # No licenses label: the image bundles MPL, LGPL and MIT components; see each project's source.
 LABEL org.opencontainers.image.title="fs-voice-agent FreeSWITCH" \
       org.opencontainers.image.description="FreeSWITCH with mod_earshot for fs-voice-agent" \
-      org.opencontainers.image.version="1.11.4"
+      org.opencontainers.image.version="1.11.5"

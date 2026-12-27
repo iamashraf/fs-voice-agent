@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared FreeSWITCH base. spandsp, sofia-sip and FreeSWITCH are built from pinned full commit ids
+# (checked with rev-parse). No token, no config baked in, no libwebsockets, no extra modules.
+#
+#   fs-base       FreeSWITCH 1.11.5 in /usr/local/freeswitch, with the build toolchain and headers
+#   fs-base-3248  the same plus patch 3248 (optional; fs-base builds without it)
+#
+# FS_ASAN=yes builds FreeSWITCH with AddressSanitizer (tag it fs-base:1.11.5-asan).
+# DEBIAN is pinned by multi-arch index digest. Refresh with: podman manifest inspect docker.io/library/debian:12-slim
+ARG DEBIAN=docker.io/library/debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+
+FROM ${DEBIAN} AS deps
+# Pins are full commit ids. sofia-sip v1.13.20, spandsp v3.1.2, FreeSWITCH v1.11.5.
+ARG SOFIA_COMMIT=32d723dd1877f00ac8fa119b2544a97c460593e2
+ARG SPANDSP_COMMIT=8a1ca58291c9d8bd2f5adf1f86f1e2d56f7b3b0d
+RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+      autoconf automake build-essential ca-certificates cmake curl gdb git libtool libtool-bin pkg-config uuid-dev \
+      libcurl4-openssl-dev libedit-dev libjpeg-dev libldns-dev liblua5.3-dev libminiupnpc-dev libnatpmp-dev \
+      libopus-dev libpcre2-dev libsndfile1-dev libspeex-dev libspeexdsp-dev libsqlite3-dev libsrtp2-dev libssl-dev \
+      libtiff-dev zlib1g-dev
+
+# fetch <dir> <url> <commit>: shallow checkout of one commit, then check what git resolved.
+COPY --chmod=755 <<'EOF' /usr/local/bin/fetch
+#!/bin/sh
+set -eu
+git init -q "$1"
+git -C "$1" fetch -q --depth 1 "$2" "$3"
+git -C "$1" checkout -q FETCH_HEAD
+test "$(git -C "$1" rev-parse HEAD)" = "$3"
+EOF
+
+# /usr/src is a tmpfs inside each RUN, so sources and build logs stay out of the image.
+RUN --mount=type=tmpfs,target=/usr/src \
+    fetch /usr/src/spandsp https://github.com/freeswitch/spandsp "$SPANDSP_COMMIT" \
+ && cd /usr/src/spandsp \
+ && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; }
+
+RUN --mount=type=tmpfs,target=/usr/src \
+    fetch /usr/src/sofia-sip https://github.com/freeswitch/sofia-sip "$SOFIA_COMMIT" \
+ && cd /usr/src/sofia-sip \
+ && { { ./bootstrap.sh && ./configure --disable-static && make -j"$(nproc)" && make install; } >/usr/src/build.log 2>&1 \
+      || { tail -50 /usr/src/build.log; false; }; }
+
+# build-fs [patch]: the one FreeSWITCH build, shared by both targets. An empty conf directory
+# keeps the vanilla config and its default passwords out of the image. No --prefix: the default is
+# /usr/local/freeswitch with the mod/ and conf/ layout (an explicit --prefix moves both).
+COPY modules.conf /opt/modules.conf
+COPY --chmod=755 <<'EOF' /usr/local/bin/build-fs
+#!/bin/sh
+set -eu
+git ls-remote https://github.com/signalwire/freeswitch "refs/tags/$FS_VERSION" "refs/tags/$FS_VERSION^{}" | grep -q "^$FS_COMMIT"
+fetch /usr/src/freeswitch https://github.com/signalwire/freeswitch "$FS_COMMIT"
+ldconfig
+cd /usr/src/freeswitch
+if [ -n "${1:-}" ]; then git apply "$1"; fi
+asan=
+if [ "$FS_ASAN" = yes ]; then asan=--enable-address-sanitizer; fi
+{ { ./bootstrap.sh -j && cp /opt/modules.conf modules.conf \
+    && ./configure --disable-core-odbc-support --disable-libvpx --disable-libyuv \
+         --without-png --without-freetype $asan \
+    && make -j"$(nproc)" && mkdir -p /usr/local/freeswitch/conf && make install; } >/usr/src/build.log 2>&1 \
+  || { tail -80 /usr/src/build.log; false; }; }
+EOF
+
+FROM deps AS fs-base
+ARG FS_VERSION=v1.11.5
+ARG FS_COMMIT=4bd5e8085484b876ef69813d75bc73bbebf660cb
+ARG FS_ASAN=no
+RUN --mount=type=tmpfs,target=/usr/src build-fs
+ENV FS_PREFIX=/usr/local/freeswitch \
+    PATH=/usr/local/freeswitch/bin:$PATH \
+    PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig:/usr/local/lib/pkgconfig
+RUN printf '%s\n' /usr/local/freeswitch/lib > /etc/ld.so.conf.d/freeswitch.conf && ldconfig \
+ && pkg-config --exists freeswitch && test -f /usr/local/freeswitch/mod/mod_sofia.so
+# Replace /usr/local/freeswitch/conf wholesale. Needs the event socket and FS_ESL_PASSWORD; a layer with its own conf sets its own check.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
+    CMD fs_cli -H 127.0.0.1 -p "$FS_ESL_PASSWORD" -x status
+LABEL org.opencontainers.image.title="FreeSWITCH base" org.opencontainers.image.version="1.11.5" \
+      fs.commit="4bd5e8085484b876ef69813d75bc73bbebf660cb" fs.patch3248="no"
+
+# Optional layer: patch 3248 applied before the build. The sha256 is checked first.
+FROM deps AS fs-base-3248
+ARG FS_VERSION=v1.11.5
+ARG FS_COMMIT=4bd5e8085484b876ef69813d75bc73bbebf660cb
+ARG FS_ASAN=no
+ARG PATCH_SHA256=2e35d3883979b6d7522cc15e72900a25e734069860ff035fde052262e68e28a1
+COPY patches/3248.patch /opt/3248.patch
+RUN --mount=type=tmpfs,target=/usr/src \
+    echo "$PATCH_SHA256  /opt/3248.patch" | sha256sum -c - && build-fs /opt/3248.patch
+ENV FS_PREFIX=/usr/local/freeswitch \
+    PATH=/usr/local/freeswitch/bin:$PATH \
+    PKG_CONFIG_PATH=/usr/local/freeswitch/lib/pkgconfig:/usr/local/lib/pkgconfig
+RUN printf '%s\n' /usr/local/freeswitch/lib > /etc/ld.so.conf.d/freeswitch.conf && ldconfig \
+ && pkg-config --exists freeswitch && test -f /usr/local/freeswitch/mod/mod_sofia.so
+HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
+    CMD fs_cli -H 127.0.0.1 -p "$FS_ESL_PASSWORD" -x status
+LABEL org.opencontainers.image.title="FreeSWITCH base" org.opencontainers.image.version="1.11.5" \
+      fs.commit="4bd5e8085484b876ef69813d75bc73bbebf660cb" fs.patch3248="yes"
+
+# Smoke test only: the base plus the conf in conf/. A layer ships its own conf instead.
+FROM fs-base AS fs-smoke
+COPY conf/ /usr/local/freeswitch/conf/

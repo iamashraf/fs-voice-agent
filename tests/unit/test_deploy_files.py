@@ -67,6 +67,19 @@ def test_base_image_is_pinned_and_secrets_are_required_not_defaulted() -> None:
     )
 
 
+def test_vendored_base_pins_freeswitch_1_11_5_and_applies_no_patch_by_default() -> None:
+    base = (ROOT / "freeswitch" / "base" / "Containerfile").read_text()
+    assert "ARG FS_COMMIT=4bd5e8085484b876ef69813d75bc73bbebf660cb" in base
+    assert re.search(r"^ARG DEBIAN=\S+@sha256:[0-9a-f]{64}$", base, re.M)
+    assert "RUN --mount=type=tmpfs,target=/usr/src build-fs\n" in base  # fs-base: no patch argument
+    assert base.count("git apply") == 1  # inside build-fs, and only when it gets a patch file
+    assert base.index("build-fs /opt/3248.patch") > base.index("AS fs-base-3248")  # optional target only
+    fsva = (ROOT / "freeswitch" / "Containerfile").read_text()
+    assert "ARG FS_BASE=localhost/fs-base:1.11.5" in fsva
+    assert "git apply" not in fsva and "COPY patches" not in fsva
+    assert "d1f274832abc77b699171c2b237c9fdb786e8682" in fsva
+
+
 def test_sofia_profile_gives_callers_outside_the_compose_network_the_ext_ip() -> None:
     assert 'name="ext-rtp-ip" value="$${fsva_ext_ip}"' in XML
     assert 'name="local-network-acl" value="fsva_local"' in XML

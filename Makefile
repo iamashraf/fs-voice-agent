@@ -1,7 +1,7 @@
 # make verify       no containers, no keys: lint, types, unit + contract + integration tests
 # make verify-live  podman or docker: build, start the stack, place real SIP calls, check, stop
 # make demo         start the stack and serve the browser softphone on http://localhost:8088
-.PHONY: verify size verify-live leak-scan check-real up down env demo demo-down eval eval-offline eval-safety trace-last
+.PHONY: base verify size verify-live leak-scan check-real up down env demo demo-down eval eval-offline eval-safety trace-last
 UV ?= uv
 
 verify:
@@ -48,7 +48,11 @@ check-real:
 env:
 	scripts/init_env.sh
 
-up: env
+# Shared FreeSWITCH base (vendored in freeswitch/base). Builds only when localhost/fs-base:1.11.5 is absent.
+base:
+	freeswitch/base/build.sh --if-missing
+
+up: env base
 	podman compose up -d --build
 
 down:
