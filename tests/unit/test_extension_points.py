@@ -458,3 +458,15 @@ async def test_the_earshot_transport_serves_the_path_it_declares() -> None:
     assert [r.resource.canonical for r in app.router.routes() if r.resource and r.method == "GET"] == [
         "/moved"
     ]
+
+
+def test_the_public_url_default_follows_the_selected_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fsva.worker.main import _config
+    from fsva.worker.transports import TRANSPORTS, default_public_url
+
+    _isolated(monkeypatch, TRANSPORTS)
+    TRANSPORTS.register("toy", _ToyTransport)
+    env = {"FSVA_TRANSPORT": "toy"}
+    assert default_public_url(env).endswith("/toy")
+    assert _config(env, "tok").public_url.endswith("/toy")
+    assert _config({**env, "FSVA_PUBLIC_URL": "ws://h:1/x"}, "tok").public_url == "ws://h:1/x"
