@@ -53,7 +53,7 @@ class CommandChannel:
         except TimeoutError:
             self._log("command_timeout", action=body["action"])
         except Exception as e:
-            self._log("command_failed", error=repr(e))
+            self._log("command_failed", error=type(e).__name__)
         finally:
             self._waiters.pop(cid, None)
         return False

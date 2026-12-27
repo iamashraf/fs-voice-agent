@@ -179,7 +179,7 @@ class Worker:
             try:
                 await live.call.transfer(self.config.fallback)
             except Exception as e:
-                log_event(self._log, "drain_transfer_failed", call_uuid=live.uuid, error=repr(e))
+                log_event(self._log, "drain_transfer_failed", call_uuid=live.uuid, error=type(e).__name__)
 
     # --- HTTP -----------------------------------------------------------------------------
     def app(self) -> web.Application:

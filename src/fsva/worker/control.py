@@ -70,7 +70,7 @@ class ControlClient:
                     finally:
                         hb.cancel()
             except (aiohttp.ClientError, OSError, ValueError, KeyError, TypeError) as e:
-                log_event(self._log, "control_down", error=repr(e))
+                log_event(self._log, "control_down", error=type(e).__name__)
             self._ws = None
             self.registered.clear()
             delay = min(MAX_BACKOFF_S, self._retry * 2 ** min(self._fails, 10))
@@ -110,7 +110,7 @@ class ControlClient:
             try:
                 await ws.send_str(json.dumps(obj))
             except (ConnectionError, RuntimeError) as e:
-                log_event(self._log, "control_send_failed", error=repr(e))
+                log_event(self._log, "control_send_failed", error=type(e).__name__)
 
     async def call_ended(self, uuid: str, reason: str, metrics: dict[str, Any]) -> None:
         await self._send({"type": "call_ended", "call_uuid": uuid, "reason": reason, "metrics": metrics})

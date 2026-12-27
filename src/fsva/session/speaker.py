@@ -85,10 +85,10 @@ class ReplyProducer:
                     call_id=self._call_id,
                     turn_id=turn_id,
                     attempt=attempt,
-                    error=repr(e),
+                    error=type(e).__name__,
                 )
                 if attempt == 2 or index > 0 or noted:
-                    self._inbox.put(_Failed(turn_id, "llm", repr(e)))
+                    self._inbox.put(_Failed(turn_id, "llm", type(e).__name__))
                     return
 
     async def _synth(self, turn_id: int, index: int, text: str) -> None:
@@ -116,8 +116,8 @@ class ReplyProducer:
                     call_id=self._call_id,
                     turn_id=turn_id,
                     attempt=attempt,
-                    error=repr(e),
+                    error=type(e).__name__,
                 )
                 if attempt == 2 or got:
-                    raise _TtsFailed(repr(e)) from e
+                    raise _TtsFailed(type(e).__name__) from e
         self._inbox.put(_SentenceDone(turn_id, index, text))

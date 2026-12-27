@@ -313,7 +313,7 @@ class EarshotCall:
             await ws.send(json.dumps({"event": "clear"}))
             await ws.send(json.dumps({"event": "mark", "mark": {"name": fence}}))
         except Exception as e:
-            self._ev("send_failed", error=repr(e))
+            self._ev("send_failed", error=type(e).__name__)
         if self._fence_timer is not None:
             self._fence_timer.cancel()
         self._fence_timer = asyncio.create_task(self._fence_timeout(fence))
@@ -336,7 +336,7 @@ class EarshotCall:
             try:
                 await self._pump_locked()
             except Exception as e:  # socket died mid-send: the session resumes from heard on restore
-                self._ev("send_failed", error=repr(e))
+                self._ev("send_failed", error=type(e).__name__)
 
     async def _pump_locked(self) -> None:
         ahead = ms_bytes(SEND_AHEAD_MS, self._rate)

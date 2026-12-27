@@ -170,7 +170,7 @@ class Dispatcher:
                 else:
                     self._on_worker_msg(worker_id, kind, data)
         except (ValueError, KeyError, TypeError, AttributeError) as e:
-            log_event(self._log, "bad_control_message", worker_id=worker_id, error=repr(e))
+            log_event(self._log, "bad_control_message", worker_id=worker_id, error=type(e).__name__)
         finally:
             if worker_id is not None and self._sockets.get(worker_id) is ws:
                 del self._sockets[worker_id]

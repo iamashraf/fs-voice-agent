@@ -273,7 +273,7 @@ class Session:
         try:
             text = await self.stt.transcribe()
         except Exception as e:
-            log_event(self._log, "stt_error", call_id=self.call_id, error=repr(e))
+            log_event(self._log, "stt_error", call_id=self.call_id, error=type(e).__name__)
             text = ""
         self._inbox.put(_Stt(epoch, text))
 
@@ -658,7 +658,7 @@ class Session:
         try:
             await asyncio.wait_for(self.control.transfer(self.agent.fallback), 2.0)
         except Exception as e:
-            log_event(self._log, "fallback_failed", call_id=self.call_id, error=repr(e))
+            log_event(self._log, "fallback_failed", call_id=self.call_id, error=type(e).__name__)
 
     async def _shutdown(self) -> None:
         self.state = State.CLOSING
