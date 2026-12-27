@@ -22,7 +22,7 @@ from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
 from fsva.reasons import Reason, log_reason
-from fsva.replies.actions import ActionSpec, spec_for
+from fsva.replies.actions import ActionSpec, allowed_destination, spec_for
 from fsva.replies.base import (
     CallAction,
     Message,
@@ -637,9 +637,8 @@ class Session:
         self.state = State.CLOSING
         self._timers.cancel_all()
         self._closing_reason = EndReason.HANGUP
-        log_event(
-            self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=action.destination
-        )
+        dest = allowed_destination(action.destination, self.agent)  # never log what the model made up
+        log_event(self._log, "call_action", call_id=self.call_id, kind=action.kind, destination=dest)
         spec: ActionSpec | None = None  # None only if the lookup itself failed
         try:
             spec = spec_for(action.kind)
@@ -648,7 +647,7 @@ class Session:
             await spec.run(self.control, action.destination, self.agent)
             self._closing_reason = EndReason(spec.end_reason or self._closing_reason.value)
         except Exception as e:
-            log_event(self._log, "call_action_failed", call_id=self.call_id, error=repr(e))
+            log_event(self._log, "call_action_failed", call_id=self.call_id, error=type(e).__name__)
             if spec and spec.on_refused_speak_goodbye:  # refused: do not strand the caller
                 self._speak_fixed(self.s.goodbye, CallAction("hangup"), forced=True)
                 return

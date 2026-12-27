@@ -101,7 +101,7 @@ services:
     stop_grace_period: 75s  # SIGTERM drains live calls for up to 60 s (worker.py drain_s)
     environment: &worker-env
       FSVA_WORKER_HOST: 0.0.0.0
-      FSVA_PUBLIC_URL: ws://worker:8765/earshot
+      FSVA_PUBLIC_URL: ws://worker:8765/earshot  # unset: ws://${FSVA_PUBLIC_HOST:-host.containers.internal}:${FSVA_PUBLIC_PORT:-8765}/earshot
       FSVA_DISPATCHER_URL: ws://dispatcher:8780/v1/workers
       FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
       FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}

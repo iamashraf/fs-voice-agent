@@ -59,3 +59,45 @@ def test_an_import_failure_names_the_type_and_plugin_but_not_the_exception_text(
     assert "RuntimeError" in msg and "canary_plugin_mod" in msg
     assert "CANARY-7f3a" not in msg and "CANARY-7f3a" not in caplog.text
     assert e.value.__cause__ is None and e.value.__suppress_context__
+
+
+@pytest.mark.parametrize("exc", ["SystemExit('CANARY-5d2e')", "ValueError('CANARY-5d2e')"])
+def test_a_plugin_that_raises_even_systemexit_is_reported_by_type_only(
+    exc: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    (tmp_path / "canary_exit_mod.py").write_text(f"raise {exc}\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        with pytest.raises(SystemExit) as e:
+            load_plugins({"FSVA_PLUGINS": "canary_exit_mod"})
+    finally:
+        sys.modules.pop("canary_exit_mod", None)
+    msg = str(e.value)
+    assert "canary_exit_mod" in msg and exc.split("(")[0] in msg
+    out = capfd.readouterr()
+    assert "CANARY-5d2e" not in msg + out.out + out.err + caplog.text
+
+
+def test_a_plugin_keyboard_interrupt_is_not_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "canary_kbd_mod.py").write_text("raise KeyboardInterrupt\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            load_plugins({"FSVA_PLUGINS": "canary_kbd_mod"})
+    finally:
+        sys.modules.pop("canary_kbd_mod", None)
+
+
+def test_a_plugin_name_is_capped_at_64_characters() -> None:
+    ok, too_long = "a" * 64, "a" * 65
+    with pytest.raises(SystemExit, match="cannot import"):
+        load_plugins({"FSVA_PLUGINS": ok})  # valid name, so it gets as far as the import
+    with pytest.raises(SystemExit, match=r"FSVA_PLUGINS: entry 0 ") as e2:
+        load_plugins({"FSVA_PLUGINS": too_long})
+    assert too_long not in str(e2.value)

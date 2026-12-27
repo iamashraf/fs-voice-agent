@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from fsva.agents.definition import TRANSFER_TOOL, Agent
+from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason
 from fsva.registry import Registry
 from fsva.replies.base import CallAction
@@ -40,8 +42,16 @@ class ActionSpec:
             raise ValueError(f"end_reason must be one of {', '.join(END_REASONS)}")
 
 
+def allowed_destination(destination: str | None, agent: Agent) -> str | None:
+    """The destination if it is one of the agent's configured targets, else None. The model's output is not trusted."""
+    return destination if destination in {*agent.transfer_to.values(), agent.fallback} else None
+
+
 async def _transfer(control: CallControl, destination: str | None, agent: Agent) -> None:
-    await control.transfer(destination or agent.fallback)
+    allowed = allowed_destination(destination, agent)
+    if destination is not None and allowed is None:
+        log_event(logging.getLogger(LOGGER), "transfer_destination_refused")  # never the value
+    await control.transfer(allowed or agent.fallback)
 
 
 async def _hangup(control: CallControl, destination: str | None, agent: Agent) -> None:

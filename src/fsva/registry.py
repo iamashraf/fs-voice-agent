@@ -35,6 +35,7 @@ def select[T](reg: Registry[T], var: str, default: str, env: Mapping[str, str]) 
         raise SystemExit(f"{var}: {e.args[0]}") from e
 
 
+MAX_NAME = 64  # plugin and target names
 _MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 
@@ -49,10 +50,14 @@ def load_plugins(env: Mapping[str, str]) -> None:
         return
     mods = [m.strip() for m in raw.split(",")]
     for i, mod in enumerate(mods):
-        if not _MODULE.fullmatch(mod):
-            raise SystemExit(f"FSVA_PLUGINS: entry {i} is not a dotted module name")
+        if len(mod) > MAX_NAME or not _MODULE.fullmatch(mod):
+            raise SystemExit(
+                f"FSVA_PLUGINS: entry {i} is not a dotted module name of at most {MAX_NAME} characters"
+            )
     for mod in mods:
         try:
             importlib.import_module(mod)
-        except Exception as e:
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:  # a plugin may call sys.exit("text"): report the type only
             raise SystemExit(f"FSVA_PLUGINS: cannot import {mod}: {type(e).__name__}") from None

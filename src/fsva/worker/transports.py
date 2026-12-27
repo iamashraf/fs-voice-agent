@@ -101,4 +101,6 @@ def select_transport(env: Mapping[str, str]) -> Transport:
 
 def default_public_url(env: Mapping[str, str] | None = None) -> str:
     """Where the dialplan reaches this worker when FSVA_PUBLIC_URL is unset: the selected transport's path."""
-    return "ws://host.containers.internal:8765" + select_transport(env or {}).path
+    env = env or {}
+    host, port = env.get("FSVA_PUBLIC_HOST", "host.containers.internal"), env.get("FSVA_PUBLIC_PORT", "8765")
+    return f"ws://{host}:{port}" + select_transport(env).path

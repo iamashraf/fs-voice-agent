@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, get_type_hints
 
+from fsva.registry import MAX_NAME
 from fsva.replies.untrusted import UNTRUSTED_PREAMBLE
 
 ToolFn = Callable[..., Awaitable[str]]
@@ -77,8 +78,8 @@ FALLBACK_LINE_DEFAULT = "Sorry, I did not catch that. Could you say it again?"
 def _target(var: str, default: str) -> str:
     """A dialplan extension from the environment: one token of letters, digits and underscores."""
     value = os.environ.get(var, default)
-    if not re.fullmatch(r"[A-Za-z0-9_]+", value):
-        raise SystemExit(f"{var}: must be non-empty, letters, digits and underscores only")
+    if len(value) > MAX_NAME or not re.fullmatch(r"[A-Za-z0-9_]+", value):
+        raise SystemExit(f"{var}: must be 1 to {MAX_NAME} letters, digits and underscores only")
     return value
 
 

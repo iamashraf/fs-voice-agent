@@ -334,7 +334,7 @@ async def test_a_successful_transfer_ends_the_session_as_transferred(monkeypatch
 
     monkeypatch.setattr(FakeCallControl, "transfer", quiet_transfer)
     rig = await _action_rig(monkeypatch, "transfer")
-    assert rig.control.transfers == ["x"]
+    assert rig.control.transfers == [rig.session.agent.fallback]  # "x" is not a configured target
     assert rig.task.result() is EndReason.TRANSFERRED
 
 
@@ -444,6 +444,15 @@ def test_the_default_route_and_public_url_come_from_the_default_transport() -> N
     path = select_transport({}).path
     assert path == "/earshot"
     assert default_public_url().endswith(path) and WorkerConfig().public_url == default_public_url()
+
+
+def test_the_default_public_host_and_port_come_from_the_environment() -> None:
+    from fsva.worker.transports import default_public_url
+
+    assert default_public_url({}) == "ws://host.containers.internal:8765/earshot"
+    assert (
+        default_public_url({"FSVA_PUBLIC_HOST": "w1", "FSVA_PUBLIC_PORT": "9000"}) == "ws://w1:9000/earshot"
+    )
 
 
 async def test_the_earshot_transport_serves_the_path_it_declares() -> None:

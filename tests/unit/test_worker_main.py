@@ -11,6 +11,19 @@ def test_agents_list_strips_whitespace_and_drops_empty_entries() -> None:
     assert _agents({"FSVA_AGENTS": " , "}) == ("support",)
 
 
+def test_a_plugin_agent_that_fails_to_load_is_reported_by_type_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fsva.worker import main
+
+    def boom(name: str) -> None:
+        raise RuntimeError("CANARY-33aa")
+
+    monkeypatch.setattr(main, "load_agent", boom)
+    with pytest.raises(SystemExit) as e:
+        main._config({"FSVA_AGENTS": "x"}, None)
+    assert "FSVA_AGENTS" in str(e.value) and "RuntimeError" in str(e.value)
+    assert "CANARY-33aa" not in str(e.value)
+
+
 def test_turn_commit_after_defaults_to_600() -> None:
     assert _turn({}) == TurnSettings()
     assert _turn({}).commit_after_ms == 600

@@ -38,7 +38,7 @@ def _config(env: dict[str, str], static_token: str | None) -> WorkerConfig:
         try:
             load_agent(name)
         except Exception as e:
-            raise SystemExit(f"FSVA_AGENTS: cannot load agent {name!r}: {e}") from e
+            raise SystemExit(f"FSVA_AGENTS: cannot load agent {name!r}: {type(e).__name__}") from e
     return WorkerConfig(
         worker_id=env.get("FSVA_WORKER_ID") or socket.gethostname(),  # not "w1": replicas must differ
         public_url=env.get("FSVA_PUBLIC_URL") or default_public_url(env),
