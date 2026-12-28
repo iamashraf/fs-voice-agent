@@ -23,8 +23,10 @@
         <param name="rtp-start-port" value="16384"/>
         <param name="rtp-end-port" value="16484"/>
         <!-- The RTP allocator hands out even ports only, so 16384-16484 gives 51 slots. One session with audio
-             takes one slot (a bridged handoff is two sessions), so 50 sessions is the most the ports can
-             carry: with the default of 1000 the ports would run out first. The default rate is 30/s; 10/s lets
+             takes one slot (a bridged handoff is two sessions), so 50 sessions (one below the 51 slots,
+             a spare) is what the ports can carry: with the default of 1000 the ports would run out first.
+             Unanswered parked calls count as sessions too, so on a LAN one peer can fill the cap: see the
+             SIP edge note. The default rate is 30/s; 10/s lets
              a full worker (8 calls) start inside a second. Raise both with FSVA_CAPACITY. -->
         <param name="max-sessions" value="50"/>
         <param name="sessions-per-second" value="10"/>
