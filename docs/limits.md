@@ -22,3 +22,4 @@ What this prototype does not do or has not been tested on. The README lists the 
 - Calls parked at the support extension count against `max-sessions` (50). On a LAN one peer can fill it. Add a per-source limit: a Kamailio front, or an ACL of known phones.
 - The abuse warning counts when the agent emits it, not when the caller hears it. A caller who talks over it still gets the transfer on the next insult.
 - The greeting says calls may be monitored or analyzed. No monitoring exists yet, and no legal review was done: jurisdiction rules and workplace emotion-recognition rules are not assessed.
+- There is no per-source call limit. FreeSWITCH needs mod_limit for one, and the image does not build it. On a LAN, one peer can still use up `max-sessions`.
