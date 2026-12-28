@@ -1,5 +1,7 @@
-"""The dispatcher's worker table: one shared key opens the control socket, so a worker must not be able to
-overwrite, answer for or end the calls of another worker. Real aiohttp server, fake clock."""
+"""The dispatcher's worker table: one shared key opens the control socket. These tests pin what a key holder
+cannot do (answer for, release or clear another socket's reservations, claim a huge capacity, hold two ids on one
+socket). They do NOT stop a second socket from registering an id that is already live: that still replaces the
+registry entry and `_sockets[id]`, and closing it needs per-worker keys (a decision for the user)."""
 
 from __future__ import annotations
 
@@ -151,11 +153,22 @@ def test_a_heartbeat_listing_its_own_reserved_call_turns_it_into_a_call() -> Non
     assert "c1" not in reg.reservations and reg.free("w1") == 1
 
 
-def test_a_register_for_a_draining_worker_id_keeps_it_draining() -> None:
+def test_a_register_never_inherits_a_drain_the_worker_resends_it_after_registering() -> None:
+    reg = _reg()
+    reg.set_draining(
+        "w1"
+    )  # the old socket is still connected: a restart can register before the dispatcher notices
+    reg.register("w1", "ws://w1-new/e", {"support"}, capacity=2, calls=set())
+    assert reg.workers["w1"].draining is False
+
+
+def test_a_restart_under_the_same_id_after_the_old_socket_closed_is_placeable_again() -> None:
     reg = _reg()
     reg.set_draining("w1")
-    reg.register("w1", "ws://elsewhere/e", {"support"}, capacity=2, calls=set())
-    assert reg.workers["w1"].draining is True
+    reg.disconnected("w1")  # SIGTERM: the draining worker's socket closed
+    reg.register("w1", "ws://w1-new/e", {"support"}, capacity=2, calls=set())
+    assert reg.workers["w1"].draining is False
+    assert "w1" in [w.worker_id for w in reg.candidates("support", set())]
 
 
 async def test_one_socket_cannot_register_a_second_worker_id() -> None:

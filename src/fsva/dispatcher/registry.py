@@ -33,7 +33,7 @@ class Reservation:
     agent: str
     token: str
     expires_at: float
-    sock: int = 0  # id of the control socket the reserve went out on; 0 when unknown
+    sock: int = 0  # id(ws) of the control socket the reserve went out on; 0 when unknown. Python may reuse an id after the socket is freed, so this binds a reply to a live socket, not for ever
 
 
 class Registry:
@@ -54,8 +54,7 @@ class Registry:
         self, worker_id: str, address: str, agents: Iterable[str], capacity: int, calls: set[str]
     ) -> WorkerInfo:
         w = WorkerInfo(worker_id, address, frozenset(agents), capacity, set(calls), self._clock.now())
-        old = self.workers.get(worker_id)
-        w.draining = old is not None and old.draining  # a re-register must not undo a drain
+        # No drain is inherited: the worker re-sends "draining" right after it registers (control.py).
         self.workers[worker_id] = w
         return w
 
