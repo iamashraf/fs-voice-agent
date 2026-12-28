@@ -80,7 +80,7 @@ def test_lua_scripts_charset_check_and_cap_the_call_id_before_logging_it(name: s
 def test_kamailio_charset_checks_and_caps_the_call_id_before_logging_it() -> None:
     cfg = (ROOT / "kamailio" / "kamailio.cfg").read_text()
     assert "callid=$ci" not in cfg  # the raw value
-    m = re.search(r"callid=\$\(ci\{s\.substr,0,128\}\{re\.subst,/(\[\^[^/]+\])/\?/g\}\)", cfg)
+    m = re.search(r"callid=\$\(ci\{s\.substr,0,128\}\{re\.subst,/(\[\^[^/]+\])/\?/gs\}\)", cfg)
     assert m is not None
     out = re.sub(m.group(1), "?", HOSTILE[:128])
     assert re.fullmatch(r"[A-Za-z0-9.@_:?-]{1,128}", out) and "\n" not in out and "\x1b" not in out
