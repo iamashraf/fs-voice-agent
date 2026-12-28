@@ -9,7 +9,7 @@ from typing import Protocol
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from fsva.clock import Clock
-from fsva.hold import HOLD_S_BY_PATH
+from fsva.hold import EARSHOT_HOLD_S
 from fsva.metrics.log import log_event
 from fsva.registry import Registry, select
 from fsva.transport.base import CallAudio, CallControl, CallInfo
@@ -53,7 +53,7 @@ class EarshotTransport:
     """mod_earshot: FreeSWITCH connects a WebSocket to its path with the reservation token."""
 
     path = "/earshot"
-    hold_s = HOLD_S_BY_PATH["earshot"]
+    hold_s = EARSHOT_HOLD_S
 
     def __init__(self) -> None:
         self.sockets: set[web.WebSocketResponse] = set()

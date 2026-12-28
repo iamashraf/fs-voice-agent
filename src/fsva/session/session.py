@@ -18,7 +18,7 @@ from typing import Any
 from fsva.agents.definition import Agent
 from fsva.audio import frame_bytes, ms_bytes, pcm_ms, rms_dbfs
 from fsva.clock import Clock
-from fsva.hold import HOLD_S_BY_PATH
+from fsva.hold import DEFAULT_HOLD_S
 from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, failure, log_event, redact
 from fsva.providers.base import SpeechToText, TextToSpeech
@@ -83,7 +83,7 @@ class SessionSettings:
     no_answer_tries: int = 2
     max_agent_s: float = 900.0
     dtmf_gap_s: float = 2.0
-    reconnect_hold_s: float = HOLD_S_BY_PATH["earshot"]  # the worker passes its transport's own
+    reconnect_hold_s: float = DEFAULT_HOLD_S  # the worker passes its transport's own
     cancel_wait_s: float = 0.5
     close_wait_s: float = 3.0
     inbox_audio: int = 250  # 5 s of 20 ms frames

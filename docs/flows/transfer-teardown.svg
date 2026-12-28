@@ -1190,7 +1190,7 @@ been cleared for every commercial, promotional, or redistributive use.</metadata
           <rect x="236.8" y="1194" width="104.39999999999999" height="18" rx="3" class="c-mask"/>
           <text x="289" y="1204" class="t-edge-dashed" font-size="11" text-anchor="middle">ConnectionLost</text>
         </g>
-        <text x="247.33333333333331" y="1232" class="t-muted" font-size="7"><tspan x="247.33333333333331" dy="0">no restore in 9 s</tspan><tspan x="247.33333333333331" dy="11">ends the call as</tspan><tspan x="247.33333333333331" dy="11">EndReason.LOST</tspan></text>
+        <text x="247.33333333333331" y="1232" class="t-muted" font-size="7"><tspan x="247.33333333333331" dy="0">no restore in 7.5 s</tspan><tspan x="247.33333333333331" dy="11">ends the call as</tspan><tspan x="247.33333333333331" dy="11">EndReason.LOST</tspan></text>
         </g>
 
         <g data-edge-from="fs" data-edge-to="hook" data-edge-label="earshot::error gave_up" data-edge-key="15" data-edge-id="gaveup">

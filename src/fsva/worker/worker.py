@@ -2,7 +2,7 @@
 
 A socket is accepted only if its token and X-Channel-UUID match a reservation (or, in
 no-dispatcher mode, the static token). If the socket closes without stop the session is
-kept 9 s and the same token is accepted again while the session is alive.
+kept for the transport's hold (7.5 s for earshot, fsva.hold) and the same token is accepted again while the session is alive.
 """
 
 from __future__ import annotations
