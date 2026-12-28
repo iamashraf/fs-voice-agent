@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "evals/**"
+      - "kamailio/**"
+      - "licences/**"
+      - "web/**"
       - "tests/**"
       - "tools/**"
       - "scripts/**"
@@ -27,10 +31,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_LOCKED: "1" # a uv.lock that disagrees with pyproject.toml fails the job
+
 jobs:
   verify:
     name: lint, types, tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -45,9 +52,9 @@ jobs:
       - run: make verify
 
   verify-live:
-    name: SIP call against the compose stack (fake providers)
+    name: SIP call against the compose stack (fake providers, default stack only)
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -62,3 +69,23 @@ jobs:
       - run: make verify-live
         env:
           FSVA_ENGINE: docker
+
+  secrets:
+    name: secret scan (tree and full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks 8.30.1 (sha256 pinned)
+        run: |
+          curl -fsSL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+      - run: ./gitleaks git --no-banner --redact
+      - run: ./gitleaks dir . --no-banner --redact
