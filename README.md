@@ -153,7 +153,7 @@ Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whispe
 - 8B models over-call tools. `end_call` and `transfer_to_person` carry a `when=` regex on the caller words, and `account_status` carries `spoken=`. These guards are English only.
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
-- A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute cap staying cancelled after a transfer is not tested.
+- A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute FreeSWITCH hangup (`sched_hangup +960`) staying cancelled after a transfer is not tested on a live call. The 15-minute agent cap after a transfer is covered by unit tests.
 
 ## Safety and evals
 

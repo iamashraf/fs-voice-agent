@@ -17,7 +17,7 @@ from fsva.reasons import Reason
 from fsva.replies.base import Message, ReplyRequest
 from fsva.replies.plain import PlainReplyEngine
 from fsva.session.session import SessionSettings
-from fsva.testing import logged_reasons, make_rig
+from fsva.testing import Rig, logged_reasons, make_rig
 from fsva.worker.factory import fake_providers
 from fsva.worker.worker import Worker, WorkerConfig
 
@@ -99,36 +99,62 @@ async def test_call_cap_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     assert logged_reasons(caplog) == [{"call_id": "call-1", "reason": "CALL_CAP"}]
 
 
-async def test_call_cap_stays_cancelled_after_a_transfer(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The transport has not reported the end yet (the fake transfer would end the call at once)."""
+async def _transfer_waiting_for_the_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Rig:
+    """A transfer was issued and the transport has not reported the end yet.
+
+    The fake transfer would end the call at once, so no timer could ever matter in a test.
+    """
     script: list[LlmEvent] = [
         TokenDelta("Let me connect you. "),
         ToolCallRequest("c1", "transfer_to_person", {"reason": "x"}),
     ]
+    rig = await make_rig(
+        replies=[script],
+        texts={1: "i want a person"},
+        settings=SessionSettings(max_agent_s=20, no_answer_s=100, close_wait_s=100),
+    )
+
+    async def transfer_without_end(destination: str) -> None:
+        rig.control.transfers.append(destination)
+
+    monkeypatch.setattr(rig.control, "transfer", transfer_without_end)
+    await rig.advance(1.2)
+    rig.say(1, 800)
+    await rig.advance(5.0)
+    assert rig.control.transfers
+    return rig
+
+
+_ONLY_TRANSFER = [{"call_id": "call-1", "reason": "TRANSFER", "tool": "transfer_to_person"}]
+
+
+async def test_agent_cap_does_not_fire_after_a_transfer(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: the 900 s agent cap (not the 960 s FreeSWITCH one) stays quiet after a transfer."""
     with caplog.at_level(logging.INFO):
-        rig = await make_rig(
-            replies=[script],
-            texts={1: "i want a person"},
-            settings=SessionSettings(max_agent_s=20, no_answer_s=100, close_wait_s=100),
-        )
-
-        async def transfer_without_end(destination: str) -> None:
-            rig.control.transfers.append(destination)
-
-        monkeypatch.setattr(rig.control, "transfer", transfer_without_end)
-        await rig.advance(1.2)
-        rig.say(1, 800)
-        await rig.advance(5.0)
-        assert rig.control.transfers
-        assert logged_reasons(caplog) == [
-            {"call_id": "call-1", "reason": "TRANSFER", "tool": "transfer_to_person"}
-        ]
+        rig = await _transfer_waiting_for_the_end(monkeypatch)
         await rig.advance(60.0)  # well past max_agent_s
-    assert logged_reasons(caplog) == [
-        {"call_id": "call-1", "reason": "TRANSFER", "tool": "transfer_to_person"}
-    ]
+    assert logged_reasons(caplog) == _ONLY_TRANSFER
+
+
+async def test_transfer_cancels_the_agent_cap_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defence 1 alone. Reads the timer table: the CLOSING guard of defence 2 would hide a leftover timer."""
+    rig = await _transfer_waiting_for_the_end(monkeypatch)
+    assert "max_agent" not in rig.session._timers._tasks
+
+
+async def test_closing_session_ignores_a_live_agent_cap_timer(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defence 2 alone. Defence 1 is switched off by arming the timer again after the transfer."""
+    with caplog.at_level(logging.INFO):
+        rig = await _transfer_waiting_for_the_end(monkeypatch)
+        rig.session._timers.set("max_agent", 5.0)
+        await rig.advance(10.0)
+    assert logged_reasons(caplog) == _ONLY_TRANSFER
 
 
 async def test_no_answer_hangup_is_logged_once(caplog: pytest.LogCaptureFixture) -> None:
