@@ -59,6 +59,24 @@ Limits:
 - Log lines wrapped by FreeSWITCH are not handled. None were seen.
 - Only the fake-provider stack and the Event Socket are covered. Disk files, core dumps and the network between containers are not.
 
+## Attack classes checked
+
+A code review of the attack classes below found these gaps. Each row says what changed, what backs it, and what is still open. This is not a red-team run: no hostile traffic was sent to a live stack.
+
+| Class | What changed | Backed by | Still open |
+|---|---|---|---|
+| Forged or replayed dispatcher messages | A register needs a capacity from 1 to 256. Reserve replies and releases belong to their own socket. Request ids cannot be guessed. A heartbeat clears only its own reservations. One identity per socket | `tests/unit/test_dispatcher_main.py`, `tests/unit/test_dispatcher_worker_table.py` | Refused (401) requests leave no metric |
+| Stolen or shared worker keys | One key per worker in `roster.json` (sha256 only). No two equal secrets. A second socket with the same key replaces the first. Call-id lists are bounded | `tests/unit/test_roster.py`, `tests/unit/test_worker_identity.py` | No flap guard: a thief with a worker key can take over its id. Rotate the key |
+| Log injection through the SIP Call-ID | Charset check and a 128 character cap in the Lua scripts and in Kamailio. Line breaks are replaced too | `tests/unit/test_deploy_files.py`, `tests/unit/test_kamailio_cfg.py`, and a container run with a folded Call-ID | The Lua sanitizer has not seen a hostile INVITE on a live stack |
+| Prompt injection into the eval judge | The caller turn and the agent reply are wrapped as data and labelled | `tests/unit/test_untrusted.py`, `tests/unit/test_evals_judge.py` | Judge scores are one run on one laptop |
+| Supply chain | Whisper is fetched by pinned revision and every loaded file is checked by sha256. `pip-audit` runs on the hashed lock | `tests/unit/test_whisper_pin.py`, the `audit` workflow | `pip-audit` is pinned by version, not by hash |
+| Call and session floods | `max-sessions` 50, 10 sessions per second, worker capacity at most 256, call cap 900 s | `tests/unit/test_deploy_files.py` | No per-source limit. Parked calls count against the cap |
+| Exposed ports | Port 5066 has its own bind variable and defaults to loopback | `tests/unit/test_deploy_files.py` | The browser softphone has no Origin check |
+| SIP routing | Three contexts. The public one reaches only 5000, 5001, 5002 and a handoff stub | `tests/unit/test_sip_contexts.py` | A worker can still name an internal context in a transfer |
+| A config that parses but does not start | A test fails if a transformation is used without its module | `tests/unit/test_kamailio_cfg.py`, `make verify-live` | `kamailio -c` says "config file ok" for a config that exits at start. Only a real start catches other errors, and only CI runs one |
+
+Also open: nothing injects through a tool result (the demo tools return fixed words), and the context split and a takeover with a real worker restart have not run on a live stack.
+
 ## Not covered
 
 - Attacks in languages other than English. The `when=` regexes and the prompt rules are English.

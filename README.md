@@ -39,7 +39,7 @@ To talk to it in a browser, run `make demo`. For real local models (Ollama, Whis
 
 | Check | Result | How it was measured |
 |---|---|---|
-| `make verify` | 652 tests pass, `ruff` and `mypy --strict` clean | no containers, no network |
+| `make verify` | 836 tests pass, `ruff` and `mypy --strict` clean | no containers, no network |
 | `make verify-live` | 18 of 18 checks pass | fake providers, every call scenario on both placement paths |
 | Speech end to first audio | median 1.3 s, max 2.7 s | 7 turns of one real call through Kamailio |
 | Barge-in stop | 294 ms and 297 ms | two fake-provider calls, timed by the test caller |
@@ -97,7 +97,7 @@ A check runs only on the cases that define it, so the totals differ. One run per
 - The clone-and-run checks use fake providers. They prove the audio path, barge-in and failover, not speech quality.
 - Real-model calls ran on macOS with podman only. Linux, plain Docker and a GUI softphone are untested.
 - SIP and the browser softphone are unauthenticated, and the browser softphone has no Origin check. While the stack runs, any web page in your browser may start calls. The stack binds to 127.0.0.1: do not expose it.
-- Secrets pass through FreeSWITCH. It copies command arguments and channel variables into its events and logs, so a local user who can read those can read the dispatcher key, worker token and ESL key. Do not run it on a shared or public host.
+- Secrets pass through FreeSWITCH. It copies command arguments and channel variables into its events and logs, so a local user who can read those can read the dispatcher key, worker keys and ESL key. Do not run it on a shared or public host. Upgrading to per-worker keys needs `scripts/init_env.sh` rerun and the services recreated: see [docs/setup.md](docs/setup.md).
 - Models run locally. The default `llama3.1:8b` needs about 7 GB of RAM and may evict other loaded Ollama models.
 
 All limits: [docs/limits.md](docs/limits.md).
@@ -111,7 +111,7 @@ All limits: [docs/limits.md](docs/limits.md).
 
 ## Security
 
-The stack is for localhost. Each call gets a fresh token, and logs hold no transcripts unless `FSVA_LOG_TRANSCRIPTS=1`. Report a vulnerability as described in [SECURITY.md](SECURITY.md).
+The stack is for localhost. Each call gets a fresh token and each worker has its own key. A stolen worker key lets a thief take over that worker's id, so rotate it ([limits](docs/limits.md)). Logs hold no transcripts unless `FSVA_LOG_TRANSCRIPTS=1`. What was checked and what is still open: [attack classes](docs/safety.md#attack-classes-checked). Report a vulnerability as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
