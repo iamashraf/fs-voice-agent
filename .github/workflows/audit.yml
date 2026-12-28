@@ -1,0 +1,40 @@
+name: audit
+
+# Looks every locked dependency up in the PyPI advisory database. It also runs weekly: a new advisory
+# needs no code change, so a push-only trigger would miss it. It needs the network, so it stays out of
+# ci.yml, which does not depend on it. CI only: nothing here is installed on a developer machine.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/audit.yml"
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: pip-audit on the hashed lock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The export carries a sha256 for every package. --require-hashes makes pip-audit check them and
+      # --disable-pip stops it resolving anything itself, so it audits exactly what uv.lock pins.
+      - run: uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx --from pip-audit==2.10.1 pip-audit -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off

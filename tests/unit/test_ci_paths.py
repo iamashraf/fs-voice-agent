@@ -25,6 +25,7 @@ NO_CI = (
     ".github/ISSUE_TEMPLATE/**",
     ".github/workflows/workflow-lint.yml",
     ".github/workflows/secrets.yml",
+    ".github/workflows/audit.yml",
 )
 
 
