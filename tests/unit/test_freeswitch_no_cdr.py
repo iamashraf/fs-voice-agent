@@ -4,6 +4,8 @@ Keys travel in channel variables and on one mod_curl command line (see SECURITY.
 (mod_cdr_csv, mod_xml_cdr, mod_json_cdr, mod_odbc_cdr, mod_cdr_sqlite, mod_cdr_pg_csv) would copy
 variables into files or a remote service that the leak scan does not read. Loading one needs a leak
 scan of its output first.
+
+Rule: loading any CDR writer needs its output in the leak scan first.
 """
 
 from __future__ import annotations
