@@ -42,6 +42,15 @@ COMPOSE_PROFILES=real podman compose up -d --build
 podman compose logs worker-real | grep providers    # stt=whisper:base.en llm=ollama:llama3.1:8b tts=kokoro vad=silero
 ```
 
+## Keys and the roster
+
+`make env` (scripts/init_env.sh) gives the FreeSWITCH, each worker service and the dispatcher their own secrets. FreeSWITCH holds `FSVA_DISPATCHER_KEY` and can only place calls. Each worker has its own key and can only open the control socket. `roster.json` lists the workers with the sha256 of each key, never the key.
+
+- Upgrading an older `.env`: run `scripts/init_env.sh` again. It adds the two worker keys and writes `roster.json`. Then recreate every service. An old worker image against a new dispatcher gets 401 in a loop, and the only sign is `fsva_dispatcher_worker_auth_refused_total` and one log line per 10 s.
+- The dispatcher reads the roster once at start. After a rerun, restart the dispatcher.
+- No two secrets may be equal, and each may hold only letters, digits and `- _ . ~`. The script refuses anything else and names the variable.
+- One worker process per roster entry. A second process with the same key takes the id over and the first is closed (code 4001).
+
 ## If it does not start
 
 | You see | Cause | Fix |
@@ -49,4 +58,6 @@ podman compose logs worker-real | grep providers    # stt=whisper:base.en llm=ol
 | Worker exits with `no TTS` and restarts | The Kokoro files are not in the `models` volume | `scripts/fetch_models.sh kokoro`, then the copy commands in real-call.md |
 | `make check-real` says the model is missing | Not pulled, or `.env` names another model | `ollama pull llama3.1:8b`. Check `FSVA_OLLAMA_MODEL` in `.env`: it overrides the default |
 | Slow or swapping | The 8B model needs about 7 GB free | `ollama ps`, then `ollama stop <other model>` |
+| Dispatcher exits with `roster is not a file` | `roster.json` is missing, or the engine made a directory in its place | `rm -rf roster.json` if it is a directory, then `scripts/init_env.sh` |
+| Worker loops on 401 | Its key is not in `roster.json` (old image or old `.env`) | Rerun `scripts/init_env.sh`, restart the dispatcher, recreate the worker |
 | First `make verify-live` is slow | It builds FreeSWITCH from source | Wait a few minutes. Later runs use the cache |

@@ -295,3 +295,55 @@ def test_compose_gives_workers_their_own_key_and_id_and_the_dispatcher_only_the_
     env_example = (ROOT / ".env.example").read_text()
     assert re.search(r"^FSVA_WORKER_KEY_FAKE=$", env_example, re.M)
     assert re.search(r"^FSVA_WORKER_KEY_REAL=$", env_example, re.M)
+
+
+def test_init_env_refuses_a_worker_key_that_equals_another_key_and_names_both(tmp_path: Path) -> None:
+    other = "e" * 48
+    for a, b in (
+        ("FSVA_WORKER_KEY_FAKE", "FSVA_DISPATCHER_KEY"),
+        ("FSVA_WORKER_KEY_FAKE", "FSVA_WORKER_KEY_REAL"),
+    ):
+        shutil.rmtree(tmp_path, ignore_errors=True)
+        tmp_path.mkdir()
+        text = f"{a}={other}\n{b}={other}\n"
+        if "REAL" not in b:
+            text += "FSVA_WORKER_KEY_REAL=" + "f" * 48 + "\n"
+        else:
+            text += "FSVA_DISPATCHER_KEY=" + "9" * 48 + "\n"
+        p = _init_env(tmp_path, text)
+        out = (p.stdout + p.stderr).decode()
+        assert p.returncode != 0 and a in out and b in out, out
+        assert other not in out  # names only, never a value
+        assert not (tmp_path / "roster.json").exists()
+
+
+def test_init_env_refuses_a_key_with_characters_the_env_example_forbids(tmp_path: Path) -> None:
+    good = "a" * 48
+    for bad in ('"' + "b" * 48 + '"', "b" * 24 + " " + "b" * 24, "b" * 47 + "\r", "b" * 47 + "/"):
+        shutil.rmtree(tmp_path, ignore_errors=True)
+        tmp_path.mkdir()
+        p = _init_env(tmp_path, f"FSVA_WORKER_KEY_FAKE={bad}\nFSVA_WORKER_KEY_REAL={good}\n")
+        out = (p.stdout + p.stderr).decode()
+        assert p.returncode != 0 and "FSVA_WORKER_KEY_FAKE" in out, (bad, out)
+        assert not (tmp_path / "roster.json").exists()
+
+
+def test_init_env_adds_a_key_to_an_env_that_has_no_final_newline(tmp_path: Path) -> None:
+    assert _init_env(tmp_path, "FSVA_BIND_IP=10.1.2.3").returncode == 0  # no newline at the end of the file
+    env = _env(tmp_path)
+    assert env["FSVA_BIND_IP"] == "10.1.2.3"  # the new line did not glue onto it
+    assert re.fullmatch(r"[0-9a-f]{48}", env["FSVA_WORKER_KEY_FAKE"])
+
+
+def test_every_secret_in_env_example_is_in_both_leak_lists() -> None:
+    names = re.findall(r"^(FSVA_\w*(?:KEY|TOKEN|PASSWORD)\w*)=$", (ROOT / ".env.example").read_text(), re.M)
+    assert len(names) >= 6
+    for tool in ("leak_scan.py", "verify_live.py"):
+        text = (ROOT / "tools" / tool).read_text()
+        assert [n for n in names if f'"{n}"' not in text] == [], tool
+
+
+def test_the_dispatcher_entry_point_never_imports_the_test_roster() -> None:
+    assert "open_roster" not in (ROOT / "src" / "fsva" / "dispatcher" / "main.py").read_text()
+    for p in (ROOT / "src" / "fsva" / "dispatcher").glob("*.py"):
+        assert "fsva.testing" not in p.read_text(), p.name

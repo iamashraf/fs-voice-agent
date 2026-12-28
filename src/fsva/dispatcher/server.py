@@ -50,11 +50,15 @@ class Dispatcher:
     ):
         if not key:
             raise ValueError("dispatcher key is required")
+        if roster.match(key) is not None:
+            raise ValueError("dispatcher key is also a worker key: one key must not open both doors")
         self._key = key  # the FreeSWITCH key: it opens /v1/calls and nothing else
         self._roster = roster  # worker keys: they open /v1/workers and nothing else
         self.registry = Registry(clock or RealClock(), heartbeat_timeout_s, reservation_ttl_s)
         self.metrics = DispatcherMetrics()
         self.registry.on_expired = lambda n: self.metrics.expired.inc(n)
+        self._clock = clock or RealClock()
+        self._refused_logged_at = -1e9
         self._reserve_timeout = reserve_timeout_s
         self._sockets: dict[str, web.WebSocketResponse] = {}
         self._pending: dict[
@@ -82,6 +86,10 @@ class Dispatcher:
         entry = self._roster.match(request.headers.get(KEY_HEADER, ""))
         if entry is None:
             self.metrics.worker_auth_refused.inc()  # no label: a client chooses nothing that is counted
+            now = self._clock.now()
+            if now - self._refused_logged_at >= 10.0:  # one line per 10 s: a flood cannot fill the log
+                self._refused_logged_at = now
+                log_event(self._log, "worker_auth_refused", remote=request.remote)
         return entry
 
     async def _metrics(self, request: web.Request) -> web.Response:

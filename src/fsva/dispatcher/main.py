@@ -34,6 +34,12 @@ def load_roster(env: Mapping[str, str]) -> Roster:
         raise SystemExit(str(e)) from e
 
 
+def check_keys(env: Mapping[str, str], roster: Roster) -> None:
+    """The FreeSWITCH key must not also be a worker key: it would open both doors."""
+    if roster.match(env.get("FSVA_DISPATCHER_KEY", "")) is not None:
+        raise SystemExit("FSVA_DISPATCHER_KEY is also a worker key: one key must not open both doors")
+
+
 def main() -> None:
     setup_logging(os.environ.get("FSVA_LOG_FILE"))
     key = os.environ.get("FSVA_DISPATCHER_KEY", "")
@@ -41,7 +47,9 @@ def main() -> None:
         raise SystemExit("set FSVA_DISPATCHER_KEY")
     host = os.environ.get("FSVA_DISPATCHER_HOST", "127.0.0.1")
     port = int(os.environ.get("FSVA_DISPATCHER_PORT", "8780"))
-    d = Dispatcher(key, load_roster(os.environ))
+    roster = load_roster(os.environ)
+    check_keys(os.environ, roster)
+    d = Dispatcher(key, roster)
     app = d.app()
     esl = esl_settings(os.environ)
     if esl:

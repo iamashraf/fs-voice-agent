@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import signal
 import socket
 from collections.abc import Mapping
@@ -29,12 +30,15 @@ from fsva.worker.transports import default_public_url, select_transport
 from fsva.worker.worker import Worker, WorkerConfig
 
 MIN_KEY_CHARS = 32
+KEY_CHARS = re.compile(
+    r"[A-Za-z0-9._~-]+"
+)  # the set .env.example allows: a key lands in XML, a command line and a header
 
 
 def worker_key(env: Mapping[str, str]) -> str:
     """This worker's own key for the dispatcher. It never falls back to the FreeSWITCH key."""
     key = env.get("FSVA_WORKER_KEY", "")
-    if len(key) < MIN_KEY_CHARS:
+    if len(key) < MIN_KEY_CHARS or not KEY_CHARS.fullmatch(key):
         raise SystemExit(
             f"FSVA_WORKER_KEY: need this worker's own key of at least {MIN_KEY_CHARS} characters (scripts/init_env.sh)"
         )
