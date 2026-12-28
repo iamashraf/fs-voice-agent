@@ -9,6 +9,9 @@ from fsva.clock import Clock
 
 HEARTBEAT_TIMEOUT_S = 6.0
 RESERVATION_TTL_S = 5.0
+MAX_WORKER_CAPACITY = (
+    256  # a register claiming more is refused: one shared key must not let a worker claim every call
+)
 
 
 @dataclass

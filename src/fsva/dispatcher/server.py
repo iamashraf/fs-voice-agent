@@ -18,7 +18,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from fsva.clock import Clock, RealClock
 from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER  # re-export: old import path
 from fsva.dispatcher.auth import same_secret
-from fsva.dispatcher.registry import Registry, Reservation, WorkerInfo
+from fsva.dispatcher.registry import MAX_WORKER_CAPACITY, Registry, Reservation, WorkerInfo
 from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
@@ -164,7 +164,8 @@ class Dispatcher:
                 kind = data.get("type")
                 if kind == "register":
                     worker_id = str(data["worker_id"])
-                    self._register(ws, worker_id, data)
+                    if not await self._register(ws, worker_id, data):
+                        break
                 elif worker_id is None:
                     break  # register must come first
                 else:
@@ -178,16 +179,23 @@ class Dispatcher:
                 log_event(self._log, "worker_gone", worker_id=worker_id)
         return ws
 
-    def _register(self, ws: web.WebSocketResponse, worker_id: str, data: dict[str, Any]) -> None:
+    async def _register(self, ws: web.WebSocketResponse, worker_id: str, data: dict[str, Any]) -> bool:
+        """False (and the socket closed) when the register is refused: the table is shared by every key holder."""
+        capacity = data.get("capacity", 1)
+        if type(capacity) is not int or not 1 <= capacity <= MAX_WORKER_CAPACITY:
+            log_event(self._log, "register_refused", worker_id=worker_id, why="capacity")
+            await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"bad capacity")
+            return False
         self.registry.register(
             worker_id,
             str(data["address"]),
             data.get("agents", []),
-            int(data.get("capacity", 1)),
+            capacity,
             set(data.get("calls", [])),
         )
         self._sockets[worker_id] = ws
         log_event(self._log, "worker_registered", worker_id=worker_id, calls=len(data.get("calls", [])))
+        return True
 
     def _on_worker_msg(self, worker_id: str, kind: object, data: dict[str, Any]) -> None:
         if kind == "heartbeat":
