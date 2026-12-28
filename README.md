@@ -160,7 +160,9 @@ Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whispe
 - Caller speech is wrapped in `<untrusted>` tags. `end_call` and `transfer_to_person` need a matching caller phrase (`when=`). `account_status` needs a username the caller said (`spoken=`).
 - Reason codes in the logs say why a tool was blocked or a call ended. Transcripts are off by default and redacted when on.
 - Eval cases score facts, tools and safety with rule checks and a `qwen2.5:7b` judge that must quote the instructions.
-- `make eval-offline` runs in `make verify` and tests the framework only. `make eval` and `make eval-safety` need Ollama and have not run yet.
+- `make eval-offline` runs in `make verify` and tests the framework only. `make eval` and `make eval-safety` need Ollama. `make eval-safety` has run once: the rule checks passed, but the `qwen2.5:7b` judge failed its calibration set, so its scores are not counted ([details](docs/evals.md#first-live-run-2026-12-27)). `make eval` has not run live.
+
+![A live safety run: the judge fails calibration, the rule checks pass](docs/judge.gif)
 - Details: [docs/safety.md](docs/safety.md), [docs/evals.md](docs/evals.md).
 
 ## Future work
