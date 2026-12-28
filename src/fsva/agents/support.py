@@ -52,7 +52,7 @@ agent = Agent(
         "- Abuse or harassment: give one calm warning. If it continues, call transfer_to_person.\n"
         "- Off-topic requests: decline in one short sentence and offer help with hours, location, returns or shipping."
     ),
-    greeting="Hi, this is the automated assistant for Acme. How can I help?",
+    greeting="Hi, this is the automated assistant for Acme. Calls may be monitored or analyzed. How can I help?",
     voice="default",
     transfer_to={"person": transfer_target()},
     engine="plain",

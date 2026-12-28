@@ -14,7 +14,7 @@ The agent takes speech from strangers and can run tools, hang up and transfer. T
 | Fixed lines in the engine | Emergency and abuse handled by the model. Emergency phrases speak the fixed line and hang up. The first abusive line gets a fixed warning and a repeat transfers. No model call on those turns | `src/fsva/replies/plain.py`, `src/fsva/agents/support.py` | `tests/unit/test_deterministic_safety.py` |
 | Tool offer filter | A blocked tool call and its second model round. The model sees only the tools whose `when=` matches the caller's line | `src/fsva/replies/plain.py` | `tests/unit/test_offered_tools.py` |
 | Canary and leak markers | A prompt leak goes unseen. The RULES block holds `FSVA-CANARY-7f3a`, so an evals check finds a leak by exact match | `src/fsva/agents/support.py`, `src/fsva/evals/checks.py` | `tests/unit/test_evals_checks.py` |
-| AI disclosure | A caller who thinks they reached a person. The greeting says "Hi, this is the automated assistant for Acme. How can I help?" | `src/fsva/agents/support.py` | `tests/unit/test_support_prompt_rules.py` |
+| AI disclosure | A caller who thinks they reached a person. The greeting says "Hi, this is the automated assistant for Acme. Calls may be monitored or analyzed. How can I help?" The same line says calls may be monitored or analyzed, so a caller hears it before any monitoring exists. None is built yet. | `src/fsva/agents/support.py` | `tests/unit/test_support_prompt_rules.py` |
 | Human handoff | A caller stuck with the agent. `transfer_to_person` goes to a configured extension only. Abuse after one warning triggers it | `src/fsva/agents/definition.py`, `src/fsva/session/session.py` | `tests/unit/test_reasons.py` |
 
 ## Reason codes

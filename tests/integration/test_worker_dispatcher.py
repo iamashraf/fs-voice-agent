@@ -62,7 +62,12 @@ async def test_s12_twenty_concurrent_calls_no_dropped_audio(worker_server: tuple
     await _wait(lambda: all(len(lc.session.history) == 1 for lc in lives))
     assert all(
         lc.session.history
-        == [Message("assistant", "Hi, this is the automated assistant for Acme. How can I help?")]
+        == [
+            Message(
+                "assistant",
+                "Hi, this is the automated assistant for Acme. Calls may be monitored or analyzed. How can I help?",
+            )
+        ]
         for lc in lives
     )
     assert all(c.played_ms >= 1000 for c in clients)  # every caller heard the whole greeting

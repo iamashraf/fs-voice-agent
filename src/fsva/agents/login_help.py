@@ -152,7 +152,7 @@ def build_graph() -> Any:
 agent = Agent(
     name="login_help",
     instructions="You help callers who cannot log in.",
-    greeting="Hi, I can help you log in. What is your username?",
+    greeting="Hi, this is the automated assistant. Calls may be monitored or analyzed. What is your username?",
     transfer_to={"person": transfer_target()},
     engine=build_graph(),
 )
