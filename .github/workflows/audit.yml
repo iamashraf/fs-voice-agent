@@ -37,4 +37,6 @@ jobs:
       # The export carries a sha256 for every package. --require-hashes makes pip-audit check them and
       # --disable-pip stops it resolving anything itself, so it audits exactly what uv.lock pins.
       - run: uv export --locked --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+      # pip-audit is pinned by exact version only. uvx cannot check a hash for it, and its own dependencies float
+      # inside that version's ranges: a PyPI account takeover of one of them is not covered (a known limit).
       - run: uvx --from pip-audit==2.10.1 pip-audit -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off
