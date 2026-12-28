@@ -22,7 +22,7 @@ How it works:
 
 Verified on 2026-12-25 (macOS, podman) with headless Chrome and a fake microphone file: the call connected over PCMU, Chrome received 842 RTP packets from the agent in 16 s with audioLevel up to 0.09, and the worker logged two committed caller turns. Firefox and Safari were not tested.
 
-> **Security.** Every port, including the page server's, binds to 127.0.0.1. SIP has no authentication (`auth-calls=false`) and the WebSocket is plain `ws`, not `wss`. Never publish 5066 or 5080 on a LAN or public address: anyone who reaches them can start agent calls. FreeSWITCH does not check the WebSocket Origin, so while the stack runs any web page open in your browser may be able to start calls through `ws://127.0.0.1:5066`. It cannot dial out or register, but it can use your CPU and models. Run `make demo-down` when you finish.
+> **Security.** Every port, including the page server's, binds to 127.0.0.1. SIP has no authentication (`auth-calls=false`) and the WebSocket is plain `ws`, not `wss`. Never publish 5066 on a LAN or public address (its own variable, `FSVA_WS_BIND_IP`, stays on loopback), and never publish 5080 on a public address: anyone who reaches them can start agent calls. FreeSWITCH does not check the WebSocket Origin, so while the stack runs any web page open in your browser may be able to start calls through `ws://127.0.0.1:5066`. It cannot dial out or register, but it can use your CPU and models. Run `make demo-down` when you finish.
 
 ## Start the stack
 
@@ -230,7 +230,7 @@ The defaults accept calls from this machine only. Opening the stack up lets anyo
 
 For a phone on your LAN:
 
-1. In `.env` set `FSVA_BIND_IP` to the host's LAN address (not `0.0.0.0`) and `FSVA_EXT_IP` to the same address.
+1. In `.env` set `FSVA_BIND_IP` to the host's LAN address (not `0.0.0.0`) and `FSVA_EXT_IP` to the same address. Leave `FSVA_WS_BIND_IP` on loopback (127.0.0.1): it publishes only the browser softphone port 5066, which has no login, and a LAN phone does not use it.
 2. `podman compose up -d` to recreate the containers.
 3. Point the phone at `sip:5000@<that address>:5080`.
 

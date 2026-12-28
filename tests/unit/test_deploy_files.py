@@ -23,11 +23,21 @@ def test_published_ports_default_to_loopback_and_are_only_sip_rtp_and_websocket(
     ports = re.findall(r'^\s+- "(\$\{FSVA_BIND_IP[^"]*|[^"]*:\d+[^"]*)"$', COMPOSE, re.M)
     assert ports == [
         "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp",
-        "${FSVA_BIND_IP:-127.0.0.1}:5066:5066/tcp",
+        "${FSVA_WS_BIND_IP:-127.0.0.1}:5066:5066/tcp",  # its own variable: see the next test
         "${FSVA_BIND_IP:-127.0.0.1}:16384-16484:16384-16484/udp",
         "${FSVA_BIND_IP:-127.0.0.1}:5060:5060/udp",  # kamailio profile only
     ], ports
     assert 'name="ws-binding" value=":5066"' in XML
+
+
+def test_the_browser_websocket_port_has_its_own_bind_variable_that_does_not_follow_the_lan_one() -> None:
+    # 5066 has no login and no Origin check: opening SIP to a LAN phone (FSVA_BIND_IP) must not open it.
+    (line,) = [ln for ln in COMPOSE.splitlines() if ":5066:5066/tcp" in ln]
+    assert "FSVA_WS_BIND_IP:-127.0.0.1" in line and "FSVA_BIND_IP" not in line
+    env_example = (ROOT / ".env.example").read_text()
+    assert re.search(r"^FSVA_WS_BIND_IP=127\.0\.0\.1$", env_example, re.M)
+    lan = (ROOT / "docs" / "real-call.md").read_text().split("## Beyond localhost", 1)[1].split("\n## ", 1)[0]
+    assert "FSVA_WS_BIND_IP" in lan and "loopback" in lan  # the LAN recipe says to leave 5066 alone
 
 
 def test_kamailio_front_is_opt_in_hardened_and_loopback_only() -> None:

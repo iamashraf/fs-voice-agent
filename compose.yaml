@@ -1,7 +1,7 @@
 # One command brings up FreeSWITCH, the dispatcher and a worker. Works with podman compose and docker compose.
 #   scripts/init_env.sh && podman compose up -d --build     (or: make up)
 # The worker uses fake providers (profile "fake", the default in .env). For local models set
-# COMPOSE_PROFILES=real in .env. Only SIP and RTP are published, on FSVA_BIND_IP (127.0.0.1 by default).
+# COMPOSE_PROFILES=real in .env. Only SIP and RTP are published, on FSVA_BIND_IP (127.0.0.1 by default). The browser WebSocket 5066 has its own FSVA_WS_BIND_IP.
 name: fsva
 
 x-logging: &logging
@@ -53,7 +53,8 @@ services:
     ports:
       - "${FSVA_BIND_IP:-127.0.0.1}:5080:5080/udp"
       # SIP over WebSocket, for the browser page web/index.html (make demo)
-      - "${FSVA_BIND_IP:-127.0.0.1}:5066:5066/tcp"
+      # 5066 has no login and no Origin check, so it has its own bind variable.
+      - "${FSVA_WS_BIND_IP:-127.0.0.1}:5066:5066/tcp"
       - "${FSVA_BIND_IP:-127.0.0.1}:16384-16484:16384-16484/udp"
     # The FreeSWITCH console (-c) needs a terminal.
     tty: true
