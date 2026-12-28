@@ -33,6 +33,9 @@ def valid_ids(call_uuid: str, agent: str) -> bool:
     return bool(_UUID.match(call_uuid) and _AGENT.match(agent))
 
 
+WS_HEARTBEAT_S = 5.0  # a worker sends every 2 s; the server pings too so a half-open socket is dropped
+
+
 class Dispatcher:
     def __init__(
         self,
@@ -154,7 +157,7 @@ class Dispatcher:
     async def _workers_ws(self, request: web.Request) -> web.StreamResponse:
         if not self._authorized(request):
             return web.Response(status=401, text="denied")
-        ws = web.WebSocketResponse()
+        ws = web.WebSocketResponse(heartbeat=WS_HEARTBEAT_S)
         await ws.prepare(request)
         worker_id: str | None = None
         try:
@@ -164,9 +167,13 @@ class Dispatcher:
                 data: dict[str, Any] = json.loads(msg.data)
                 kind = data.get("type")
                 if kind == "register":
-                    if not await self._register(ws, str(data["worker_id"]), data):
+                    new_id = str(data["worker_id"])
+                    if worker_id is not None and new_id != worker_id:  # one identity per socket
+                        await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"one worker id per socket")
                         break
-                    worker_id = str(data["worker_id"])
+                    if not await self._register(ws, new_id, data):
+                        break
+                    worker_id = new_id
                 elif worker_id is None:
                     break  # register must come first
                 else:

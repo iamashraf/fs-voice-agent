@@ -135,3 +135,71 @@ def test_a_call_ended_from_another_socket_of_the_same_worker_id_leaves_the_reser
     reg.reserve("c1", "w1", "support", "t", sock=11)
     reg.call_ended("w1", "c1", sock=12)
     assert "c1" in reg.reservations
+
+
+def test_a_heartbeat_listing_another_workers_call_leaves_that_reservation_alone() -> None:
+    reg = _reg()
+    reg.reserve("c1", "w1", "support", "t")
+    reg.heartbeat("w2", {"c1"})
+    assert "c1" in reg.reservations and reg.free("w1") == 1
+
+
+def test_a_heartbeat_listing_its_own_reserved_call_turns_it_into_a_call() -> None:
+    reg = _reg()
+    reg.reserve("c1", "w1", "support", "t")
+    reg.heartbeat("w1", {"c1"})
+    assert "c1" not in reg.reservations and reg.free("w1") == 1
+
+
+def test_a_register_for_a_draining_worker_id_keeps_it_draining() -> None:
+    reg = _reg()
+    reg.set_draining("w1")
+    reg.register("w1", "ws://elsewhere/e", {"support"}, capacity=2, calls=set())
+    assert reg.workers["w1"].draining is True
+
+
+async def test_one_socket_cannot_register_a_second_worker_id() -> None:
+    d = Dispatcher(KEY)
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _connect(c, "w1")
+        await _registered(d, "w1")
+        await ws.send_str(
+            json.dumps({"type": "register", "worker_id": "w2", "address": "ws://x/e", "agents": ["support"]})
+        )
+        assert await _closed_with(ws) == WSCloseCode.POLICY_VIOLATION
+        assert "w2" not in d.registry.workers
+
+
+async def test_the_same_socket_may_register_its_own_worker_id_again() -> None:
+    d = Dispatcher(KEY)
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _connect(c, "w1")
+        await _registered(d, "w1")
+        await ws.send_str(
+            json.dumps(
+                {"type": "register", "worker_id": "w1", "address": "ws://w1-b/e", "agents": ["support"]}
+            )
+        )
+        for _ in range(100):
+            if d.registry.workers["w1"].address == "ws://w1-b/e":
+                break
+            await asyncio.sleep(0.01)
+        assert d.registry.workers["w1"].address == "ws://w1-b/e"
+        await ws.close()
+
+
+async def test_the_control_socket_sends_its_own_pings(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real = aiohttp.web.WebSocketResponse
+
+    def spy(**kw: Any) -> Any:
+        seen.append(kw)
+        return real(**kw)
+
+    monkeypatch.setattr("fsva.dispatcher.server.web.WebSocketResponse", spy)
+    d = Dispatcher(KEY)
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _connect(c, "w1")
+        await _registered(d, "w1")
+        await ws.close()
+    assert seen and seen[0].get("heartbeat", 0) > 4.0  # more than twice the worker's 2 s heartbeat

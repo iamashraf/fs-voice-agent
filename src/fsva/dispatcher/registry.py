@@ -54,6 +54,8 @@ class Registry:
         self, worker_id: str, address: str, agents: Iterable[str], capacity: int, calls: set[str]
     ) -> WorkerInfo:
         w = WorkerInfo(worker_id, address, frozenset(agents), capacity, set(calls), self._clock.now())
+        old = self.workers.get(worker_id)
+        w.draining = old is not None and old.draining  # a re-register must not undo a drain
         self.workers[worker_id] = w
         return w
 
@@ -64,7 +66,9 @@ class Registry:
         w.last_seen = self._clock.now()
         w.calls = set(calls)
         for uuid in calls:  # the call connected: it now counts as a call, not a reservation
-            self.reservations.pop(uuid, None)
+            held = self.reservations.get(uuid)
+            if held is not None and held.worker_id == worker_id:  # a worker cannot clear another's
+                del self.reservations[uuid]
 
     def disconnected(self, worker_id: str) -> None:
         w = self.workers.get(worker_id)
