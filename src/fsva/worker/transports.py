@@ -9,6 +9,7 @@ from typing import Protocol
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from fsva.clock import Clock
+from fsva.hold import HOLD_S_BY_PATH
 from fsva.metrics.log import log_event
 from fsva.registry import Registry, select
 from fsva.transport.base import CallAudio, CallControl, CallInfo
@@ -28,6 +29,7 @@ class TransportCall(CallAudio, CallControl, Protocol):
 
 class Transport(Protocol):
     path: str  # the URL path its media arrives on; the worker's default public URL ends with it
+    hold_s: float  # how long a session waits for a lost audio link (fsva.hold)
 
     def new_call(self, info: CallInfo, clock: Clock) -> TransportCall: ...
 
@@ -51,6 +53,7 @@ class EarshotTransport:
     """mod_earshot: FreeSWITCH connects a WebSocket to its path with the reservation token."""
 
     path = "/earshot"
+    hold_s = HOLD_S_BY_PATH["earshot"]
 
     def __init__(self) -> None:
         self.sockets: set[web.WebSocketResponse] = set()

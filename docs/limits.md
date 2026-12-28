@@ -13,7 +13,7 @@ What this prototype does not do or has not been tested on. The README lists the 
 - 8B models over-call tools. `end_call` and `transfer_to_person` carry a `when=` regex on the caller words, and `account_status` carries `spoken=`. These guards are English only.
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
-- A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute FreeSWITCH hangup (`sched_hangup +960`) staying cancelled after a transfer is not tested on a live call. The 15-minute agent cap after a transfer is covered by unit tests.
+- A reconnect inside the 7.5 s hold is tested against the simulator, not on a live call. The 16-minute FreeSWITCH hangup (`sched_hangup +960`) staying cancelled after a transfer is not tested on a live call. The 15-minute agent cap after a transfer is covered by unit tests.
 - The event socket server reads up to 16 MB from a client before it checks the password. Keep it on loopback.
 - The mod_earshot reconnect token travels over plain `ws://`. Use TLS before it leaves one host.
 - The dispatcher counts nothing for refused (401) requests, so a guessing attack leaves no metric.

@@ -182,6 +182,7 @@ class _ToyCall:
 
 class _ToyTransport:
     path = "/toy"
+    hold_s = 5.0
 
     def __init__(self) -> None:
         self.calls: list[_ToyCall] = []

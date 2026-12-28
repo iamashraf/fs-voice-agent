@@ -26,7 +26,7 @@ One actor task owns the call state. Timers and the audio and text events it rece
 
 - The call starts in SPEAKING, because the greeting plays first.
 - Hangup, connection loss and the 900 s cap can end the call from any state. Each is drawn from one state only.
-- Connection loss is a flag in the code, not a state. The session waits 9 s for the socket to return.
+- Connection loss is a flag in the code, not a state. The session waits 7.5 s for the socket to return (derived in `fsva/hold.py` from the earshot link options).
 
 ## Place a call
 

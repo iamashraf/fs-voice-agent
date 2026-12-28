@@ -20,6 +20,7 @@ from typing import Any, Protocol, cast
 
 from fsva.audio import frame_bytes, ms_bytes, mulaw_decode, mulaw_encode, pcm_ms
 from fsva.clock import Clock
+from fsva.hold import HOLD_S_BY_PATH, gap_fill_max_frames
 from fsva.inbox import Inbox
 from fsva.metrics.log import LOGGER, log_event
 from fsva.transport.base import (
@@ -40,7 +41,7 @@ FIRST_MARK_MS = 20
 MARK_EVERY_MS = 100
 FENCE_TIMEOUT_S = 0.5
 GAP_FILL_MIN_FRAMES = 3  # tolerate network jitter below this
-GAP_FILL_MAX_FRAMES = 450  # 9 s, the reconnect hold
+GAP_FILL_MAX_FRAMES = gap_fill_max_frames(HOLD_S_BY_PATH["earshot"])  # the reconnect hold in 20 ms frames
 
 
 class WireSocket(Protocol):

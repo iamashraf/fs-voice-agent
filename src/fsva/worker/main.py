@@ -26,7 +26,7 @@ from fsva.session.session import SessionSettings
 from fsva.turn.endpoint import TurnSettings
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers, scripted_providers
-from fsva.worker.transports import default_public_url, select_transport
+from fsva.worker.transports import Transport, default_public_url, select_transport
 from fsva.worker.worker import Worker, WorkerConfig
 
 MIN_KEY_CHARS = 32
@@ -82,6 +82,11 @@ def _turn(env: dict[str, str]) -> TurnSettings:
     return replace(base, commit_after_ms=ms)
 
 
+def _settings(transport: Transport, transcripts: bool) -> SessionSettings:
+    """A session waits as long as its transport's audio link keeps retrying (fsva.hold)."""
+    return SessionSettings(log_transcripts=transcripts, reconnect_hold_s=transport.hold_s)
+
+
 async def _serve(env: dict[str, str]) -> None:
     load_plugins(env)  # before the agents, providers and transport are looked up by name
     log = logging.getLogger("fsva.worker")
@@ -97,12 +102,13 @@ async def _serve(env: dict[str, str]) -> None:
     if fake:
         log.warning("providers FAKE: scripted STT and LLM, tone TTS. No models are used.")
     providers = scripted_providers(RealClock()) if fake else local_providers(env)
+    transport = select_transport(env)
     worker = Worker(
         config,
         providers,
-        settings=SessionSettings(log_transcripts=transcripts),
+        settings=_settings(transport, transcripts),
         turn=_turn(env),
-        transport=select_transport(env),
+        transport=transport,
     )
     runner = web.AppRunner(worker.app())
     await runner.setup()
