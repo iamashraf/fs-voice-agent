@@ -22,6 +22,12 @@
       <settings>
         <param name="rtp-start-port" value="16384"/>
         <param name="rtp-end-port" value="16484"/>
+        <!-- 101 RTP ports hold about 50 calls (one port pair each); a handoff can add a second leg, so 100
+             sessions is the most the ports can carry. Without this the default is 1000 and the ports run out
+             first. The default rate is 30/s; 10/s lets a full worker (8 calls) start inside a second. Raise
+             both with FSVA_CAPACITY. -->
+        <param name="max-sessions" value="100"/>
+        <param name="sessions-per-second" value="10"/>
       </settings>
     </configuration>
 

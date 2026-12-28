@@ -84,6 +84,21 @@ def test_kamailio_charset_checks_and_caps_the_call_id_before_logging_it() -> Non
     assert re.fullmatch(r"[A-Za-z0-9.@_:?-]{1,128}", out) and "\n" not in out and "\x1b" not in out
 
 
+def _switch_param(name: str) -> int:
+    m = re.search(rf'<param name="{name}" value="(\d+)"/>', XML)
+    assert m is not None, f"freeswitch.xml has no {name}"
+    return int(m.group(1))
+
+
+def test_freeswitch_session_limits_are_set_and_sit_between_worker_capacity_and_the_rtp_port_ceiling() -> None:
+    capacity = int(re.search(r"FSVA_CAPACITY:-(\d+)", COMPOSE).group(1))  # type: ignore[union-attr]
+    ports = _switch_param("rtp-end-port") - _switch_param("rtp-start-port") + 1
+    calls_by_ports = ports // 2  # one even/odd RTP port pair per call leg
+    limit = _switch_param("max-sessions")
+    assert 2 * capacity <= limit <= 2 * calls_by_ports  # two legs per call during a handoff
+    assert capacity <= _switch_param("sessions-per-second") <= calls_by_ports
+
+
 def test_kamailio_cfg_parses_in_the_image() -> None:
     engine = shutil.which("podman") or shutil.which("docker")
     image = "fsva-kamailio:0.1.0"
