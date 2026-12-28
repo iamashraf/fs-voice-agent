@@ -58,7 +58,9 @@ async def _in_tts(fn: Any, *args: Any, **kwargs: Any) -> Any:
 def _whisper(model: str, device: str, compute_type: str, cpu_threads: int) -> Any:
     from faster_whisper import WhisperModel
 
-    return WhisperModel(model, device=device, compute_type=compute_type, cpu_threads=cpu_threads)
+    from fsva.providers.pinned import whisper_dir
+
+    return WhisperModel(whisper_dir(model), device=device, compute_type=compute_type, cpu_threads=cpu_threads)
 
 
 class WhisperStt:

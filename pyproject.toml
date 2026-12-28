@@ -60,5 +60,5 @@ files = ["src", "tests"]
 exclude = ["^\\.ref/"]
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime.*", "faster_whisper.*", "kokoro_onnx.*", "langgraph.*"]
+module = ["onnxruntime.*", "faster_whisper.*", "huggingface_hub.*", "kokoro_onnx.*", "langgraph.*"]
 ignore_missing_imports = true
