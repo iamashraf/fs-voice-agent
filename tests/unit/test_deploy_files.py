@@ -90,13 +90,16 @@ def _switch_param(name: str) -> int:
     return int(m.group(1))
 
 
-def test_freeswitch_session_limits_are_set_and_sit_between_worker_capacity_and_the_rtp_port_ceiling() -> None:
+def test_freeswitch_session_limits_are_set_and_sit_between_worker_capacity_and_the_rtp_slot_count() -> None:
     capacity = int(re.search(r"FSVA_CAPACITY:-(\d+)", COMPOSE).group(1))  # type: ignore[union-attr]
-    ports = _switch_param("rtp-end-port") - _switch_param("rtp-start-port") + 1
-    calls_by_ports = ports // 2  # one even/odd RTP port pair per call leg
+    slots = (
+        _switch_param("rtp-end-port") - _switch_param("rtp-start-port")
+    ) // 2  # the allocator hands out even ports only
     limit = _switch_param("max-sessions")
-    assert 2 * capacity <= limit <= 2 * calls_by_ports  # two legs per call during a handoff
-    assert capacity <= _switch_param("sessions-per-second") <= calls_by_ports
+    assert (
+        capacity <= limit <= slots
+    )  # one session with audio takes one slot, so the cap trips before the ports run out
+    assert capacity <= _switch_param("sessions-per-second") <= limit
 
 
 def test_kamailio_cfg_parses_in_the_image() -> None:
