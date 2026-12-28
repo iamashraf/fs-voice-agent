@@ -14,7 +14,9 @@ def test_greeting_says_ai_and_monitoring(agent: Agent) -> None:
     assert "calls may be monitored or analyzed" in g
 
 
-def test_greeting_notice_is_one_short_sentence_before_the_question() -> None:
-    assert support.greeting.index("Calls may be monitored or analyzed.") < support.greeting.index(
-        "How can I help?"
-    )
+@pytest.mark.parametrize(
+    ("agent", "question"), [(support, "How can I help?"), (login_help, "What is your username?")]
+)
+def test_greeting_notice_comes_before_the_question(agent: Agent, question: str) -> None:
+    g = agent.greeting
+    assert g.index("automated assistant") < g.index("Calls may be monitored or analyzed.") < g.index(question)

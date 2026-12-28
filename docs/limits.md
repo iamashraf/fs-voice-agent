@@ -23,3 +23,4 @@ What this prototype does not do or has not been tested on. The README lists the 
 - The abuse warning counts when the agent emits it, not when the caller hears it. A caller who talks over it still gets the transfer on the next insult.
 - The greeting says calls may be monitored or analyzed. No monitoring exists yet, and no legal review was done: jurisdiction rules and workplace emotion-recognition rules are not assessed.
 - There is no per-source call limit. FreeSWITCH needs mod_limit for one, and the image does not build it. On a LAN, one peer can still use up `max-sessions`.
+- The contexts limit SIP callers only. A worker can still name `fsva_internal` or `fsva_test` in a transfer. Calls parked at `dest_support` have no time limit.

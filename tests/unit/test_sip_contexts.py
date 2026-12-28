@@ -51,7 +51,33 @@ def test_public_handoff_matches_only_a_call_an_entry_already_marked() -> None:
     assert cond.get("regex") == "all"
     assert fields.get("${fsva_agent}") == "^.+$" and fields.get("destination_number") == HANDOFF
     (act,) = cond.findall("action")
-    assert act.get("application") == "transfer" and act.get("data") == "fsva_to_$1 XML fsva_internal"
+    assert (
+        act.get("application") == "transfer" and act.get("data") == "${destination_number} XML fsva_internal"
+    )
+
+
+def test_the_stub_does_not_use_a_capture_group_because_the_last_regex_run_owns_it() -> None:
+    # With regex="all" the second regex has no group, so $1 may be empty: no route, every handoff hangs up.
+    (stub,) = [e for e in _contexts()["fsva_public"] if HANDOFF in _dest(e)]
+    assert "$1" not in ET.tostring(stub, encoding="unicode")
+
+
+def test_public_extensions_match_on_the_dialed_number_only() -> None:
+    # A caller_id_number or other caller-set field must never pick an extension that transfers inward.
+    for ext in _contexts()["fsva_public"]:
+        fields = [
+            n.get("field")
+            for n in [*ext.findall("condition"), *ext.findall("condition/regex")]
+            if n.get("field")
+        ]
+        assert set(fields) <= {"destination_number", "${fsva_agent}"}, (ext.get("name"), fields)
+
+
+def test_the_acl_has_no_fail_context_and_calls_are_not_password_gated() -> None:
+    xml = CONF.read_text()
+    (acl,) = re.findall(r'name="apply-inbound-acl" value="([^"]*)"', xml)
+    assert ":" not in acl  # list:passContext:failContext would send some callers into another context
+    assert '<param name="auth-calls" value="false"/>' in xml
 
 
 def test_the_destinations_a_call_is_sent_to_live_in_the_internal_context_only() -> None:

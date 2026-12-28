@@ -194,7 +194,7 @@
         <condition regex="all">
           <regex field="destination_number" expression="^fsva_to_(support|fallback)$"/>
           <regex field="${fsva_agent}" expression="^.+$"/>
-          <action application="transfer" data="fsva_to_$1 XML fsva_internal"/>
+          <action application="transfer" data="${destination_number} XML fsva_internal"/>
         </condition>
       </extension>
 
