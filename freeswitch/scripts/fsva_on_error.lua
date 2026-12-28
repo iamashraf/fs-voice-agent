@@ -9,5 +9,5 @@ local api = freeswitch.API()
 local state = (api:executeString("uuid_getvar " .. uuid .. " fsva_state") or ""):gsub("%s+", "")
 if state == "connected" then
   freeswitch.consoleLog("warning", "fsva_on_error " .. uuid .. " agent gave up, to fallback\n")
-  api:executeString("uuid_transfer " .. uuid .. " fsva_to_fallback XML default")
+  api:executeString("uuid_transfer " .. uuid .. " fsva_to_fallback XML fsva_internal")
 end

@@ -31,7 +31,10 @@ def test_esl_extension_falls_through_to_the_fallback_after_the_socket_closes() -
     ext = XML.split('name="fsva_agent_esl"', 1)[1].split("</extension>", 1)[0]
     apps = re.findall(r'<action application="(\w+)" data="([^"]*)"', ext)
     assert "^5002$" in ext
-    assert apps[-2:] == [("socket", "$${fsva_esl_peer} full"), ("transfer", "fsva_to_fallback XML default")]
+    assert apps[-2:] == [
+        ("socket", "$${fsva_esl_peer} full"),
+        ("transfer", "fsva_to_fallback XML fsva_internal"),
+    ]
     assert "async" not in apps[-2][1]  # async would run the transfer at once
     assert "fsva_agent=support" in ext
 

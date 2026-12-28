@@ -62,7 +62,7 @@ def call_agent(wav: str, ext: str = "5001") -> None:
     ip = fs_cli("global_getvar local_ip_v4")
     out = fs_cli(
         f"originate {{origination_caller_id_number=9000,fsva_test_wav={SOUNDS}/{wav}}}"
-        f"sofia/fsva/{ext}@{ip}:5080 9000 XML default"
+        f"sofia/fsva/{ext}@{ip}:5080 9000 XML fsva_test"
     )
     assert out.startswith("+OK"), out
 

@@ -1,0 +1,97 @@
+"""The dialplan is three contexts, and a SIP caller reaches only the first.
+
+fsva_public holds the entries a caller may dial. fsva_internal holds what a call is sent to
+(handoff, the person queue stand-in, the fallback). fsva_test holds the test caller leg. The sofia
+profile admits callers into fsva_public only, so a caller who dials dest_support or 9000 gets no route.
+"""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CONF = ROOT / "freeswitch" / "conf" / "freeswitch.xml"
+ENTRIES = {"^5000$", "^5001$", "^5002$"}
+HANDOFF = "^fsva_to_(support|fallback)$"
+
+
+def _contexts() -> dict[str, list[ET.Element]]:
+    tree = ET.parse(CONF)
+    return {c.get("name", ""): list(c.findall("extension")) for c in tree.iter("context")}
+
+
+def _dest(ext: ET.Element) -> list[str]:
+    nodes = [*ext.findall("condition"), *ext.findall("condition/regex")]
+    return [n.get("expression", "") for n in nodes if n.get("field") == "destination_number"]
+
+
+def test_there_are_exactly_three_contexts_and_none_is_called_default() -> None:
+    assert sorted(_contexts()) == ["fsva_internal", "fsva_public", "fsva_test"]
+
+
+def test_the_profile_admits_callers_into_the_public_context_only() -> None:
+    xml = CONF.read_text()
+    assert '<param name="context" value="fsva_public"/>' in xml
+    assert xml.count('name="context"') == 1
+
+
+def test_a_caller_can_dial_the_three_entries_and_the_guarded_handoff_and_nothing_else() -> None:
+    dests = {d for ext in _contexts()["fsva_public"] for d in _dest(ext)}
+    assert dests == ENTRIES | {HANDOFF}
+
+
+def test_public_handoff_matches_only_a_call_an_entry_already_marked() -> None:
+    # The agent's transfer command may name no context, so it lands in the context the call is in.
+    # A caller who dials fsva_to_support has no fsva_agent variable, so it must not match.
+    (stub,) = [e for e in _contexts()["fsva_public"] if HANDOFF in _dest(e)]
+    (cond,) = stub.findall("condition")
+    fields = {r.get("field"): r.get("expression") for r in cond.findall("regex")}
+    assert cond.get("regex") == "all"
+    assert fields.get("${fsva_agent}") == "^.+$" and fields.get("destination_number") == HANDOFF
+    (act,) = cond.findall("action")
+    assert act.get("application") == "transfer" and act.get("data") == "fsva_to_$1 XML fsva_internal"
+
+
+def test_the_destinations_a_call_is_sent_to_live_in_the_internal_context_only() -> None:
+    internal = {d for ext in _contexts()["fsva_internal"] for d in _dest(ext)}
+    assert internal == {HANDOFF, "^dest_support$", "^dest_fallback$"}
+
+
+def test_the_test_caller_is_the_only_extension_in_the_test_context() -> None:
+    assert [d for ext in _contexts()["fsva_test"] for d in _dest(ext)] == ["^9000$"]
+
+
+def test_the_entries_set_the_agent_before_anything_can_transfer() -> None:
+    for ext in _contexts()["fsva_public"]:
+        if set(_dest(ext)) & ENTRIES:
+            sets = [a.get("data") for a in ext.iter("action") if a.get("application") == "set"]
+            assert "fsva_agent=support" in sets, ext.get("name")
+
+
+def test_every_transfer_in_the_config_and_the_scripts_names_an_existing_context() -> None:
+    known = set(_contexts())
+    found: list[str] = []
+    for ext in ET.parse(CONF).iter("action"):
+        if ext.get("application") == "transfer":
+            found.append(ext.get("data", ""))
+    for lua in (ROOT / "freeswitch" / "scripts").glob("*.lua"):
+        text = lua.read_text()
+        found += [" ".join(m) for m in re.findall(r'transfer\("(\w+)", "(\w+)", "(\w+)"\)', text)]
+        found += re.findall(r'uuid_transfer " \.\. uuid \.\. " (.+?)"', text)
+    assert found, "no transfer found: the test would pass for nothing"
+    for data in found:
+        assert data.split()[-1] in known, data
+
+
+def test_no_script_test_or_doc_still_names_the_old_default_context() -> None:
+    hits = []
+    for base in ("freeswitch", "tests", "docs", "tools", "README.md", "compose.yaml"):
+        path = ROOT / base
+        files = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file()]
+        for p in files:
+            if p.suffix in {".py", ".lua", ".md", ".xml", ".yaml"} and p != Path(__file__).resolve():
+                if re.search(r"XML default|\"XML\", \"default\"", p.read_text(errors="ignore")):
+                    hits.append(str(p.relative_to(ROOT)))
+    assert hits == []

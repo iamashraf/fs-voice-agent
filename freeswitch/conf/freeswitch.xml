@@ -124,7 +124,7 @@
             <param name="ext-sip-ip" value="$${fsva_ext_ip}"/>
             <param name="ext-rtp-ip" value="$${fsva_ext_ip}"/>
             <param name="local-network-acl" value="fsva_local"/>
-            <param name="context" value="default"/>
+            <param name="context" value="fsva_public"/>
             <param name="dialplan" value="XML"/>
             <param name="auth-calls" value="false"/>
             <param name="apply-inbound-acl" value="fsva_in"/>
@@ -139,7 +139,10 @@
   </section>
 
   <section name="dialplan" description="Regex/XML Dialplan">
-    <context name="default">
+    <!-- Three contexts. The profile admits SIP callers into fsva_public only, so a caller can dial the
+         entries below and nothing else. fsva_internal holds what a call is sent to. fsva_test holds the
+         test caller leg, which only an originate from inside the container can reach. -->
+    <context name="fsva_public">
 
       <!-- Dispatcher mode. fsva_place.lua asks the dispatcher for a worker and starts the stream.
            The 960 s timer is the hard cap on a call: 16 minutes. -->
@@ -168,7 +171,7 @@
           <action application="sched_hangup" data="+960 ALLOTTED_TIMEOUT"/>
           <action application="lua" data="fsva_esl_key.lua"/>
           <action application="socket" data="$${fsva_esl_peer} full"/>
-          <action application="transfer" data="fsva_to_fallback XML default"/>
+          <action application="transfer" data="fsva_to_fallback XML fsva_internal"/>
         </condition>
       </extension>
 
@@ -184,6 +187,21 @@
         </condition>
       </extension>
 
+      <!-- The agent's transfer command may name no context, so it lands in the context the call is in.
+           This stub passes it on to fsva_internal, but only for a call an entry above marked with
+           fsva_agent. A caller who dials fsva_to_support has no such variable and gets no route. -->
+      <extension name="fsva_handoff_stub">
+        <condition regex="all">
+          <regex field="destination_number" expression="^fsva_to_(support|fallback)$"/>
+          <regex field="${fsva_agent}" expression="^.+$"/>
+          <action application="transfer" data="fsva_to_$1 XML fsva_internal"/>
+        </condition>
+      </extension>
+
+    </context>
+
+    <context name="fsva_internal">
+
       <!-- The only place that detaches the agent. Reached by the agent's transfer command
            (uuid_transfer <uuid> fsva_to_support), by fsva_place.lua and by fsva_on_error.lua.
            The state is set first so the earshot::error hook ignores the stop. sched_del takes the
@@ -193,7 +211,7 @@
           <action application="set" data="fsva_state=handed_off"/>
           <action application="earshot" data="stop"/>
           <action application="set" data="ignored=${sched_del(${uuid})}"/>
-          <action application="transfer" data="dest_$1 XML default"/>
+          <action application="transfer" data="dest_$1 XML fsva_internal"/>
         </condition>
       </extension>
 
@@ -211,6 +229,10 @@
           <action application="hangup"/>
         </condition>
       </extension>
+
+    </context>
+
+    <context name="fsva_test">
 
       <!-- The caller leg for live tests. It originates nothing: README.md has the originate
            command that dials 5000 and runs this extension on the answered leg. -->

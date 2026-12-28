@@ -12,7 +12,7 @@ local token = freeswitch.getGlobalVariable("fsva_worker_token") or ""
 
 local function fallback(why)
   freeswitch.consoleLog("warning", "fsva_direct " .. uuid .. " fallback: " .. why .. "\n")
-  session:transfer("fsva_to_fallback", "XML", "default")
+  session:transfer("fsva_to_fallback", "XML", "fsva_internal")
 end
 
 if url == "" or token == "" then return fallback("worker url or token not set") end

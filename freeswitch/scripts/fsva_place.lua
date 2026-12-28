@@ -21,7 +21,7 @@ end
 
 local function fallback(why)
   log("warning", "fallback: " .. why)
-  session:transfer("fsva_to_fallback", "XML", "default")
+  session:transfer("fsva_to_fallback", "XML", "fsva_internal")
 end
 
 -- mod_curl splits its command on spaces and URL-decodes the post body, so encode every byte

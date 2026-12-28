@@ -49,7 +49,7 @@ A call by hand, with the tests' WAVs in the container. Use ext 5001 to skip the 
 
 ```sh
 IP=$(podman exec fsva-c1-freeswitch sh -c 'fs_cli -p "$FSVA_ESL_PASSWORD" -x "global_getvar local_ip_v4"')
-podman exec fsva-c1-freeswitch sh -c "fs_cli -p \"\$FSVA_ESL_PASSWORD\" -x 'originate {origination_caller_id_number=9000}sofia/fsva/5000@$IP:5080 9000 XML default'"
+podman exec fsva-c1-freeswitch sh -c "fs_cli -p \"\$FSVA_ESL_PASSWORD\" -x 'originate {origination_caller_id_number=9000}sofia/fsva/5000@$IP:5080 9000 XML fsva_test'"
 ```
 
 - Another WAV: add `,fsva_test_wav=/usr/local/freeswitch/sounds/fsva/other.wav` inside the braces.
