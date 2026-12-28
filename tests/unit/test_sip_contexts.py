@@ -34,7 +34,7 @@ def test_there_are_exactly_three_contexts_and_none_is_called_default() -> None:
 def test_the_profile_admits_callers_into_the_public_context_only() -> None:
     xml = CONF.read_text()
     assert '<param name="context" value="fsva_public"/>' in xml
-    assert xml.count('name="context"') == 1
+    assert xml.count('name="context"') == 1  # a second context param would override it
 
 
 def test_a_caller_can_dial_the_three_entries_and_the_guarded_handoff_and_nothing_else() -> None:
@@ -71,6 +71,41 @@ def test_public_extensions_match_on_the_dialed_number_only() -> None:
             if n.get("field")
         ]
         assert set(fields) <= {"destination_number", "${fsva_agent}"}, (ext.get("name"), fields)
+
+
+def test_every_public_condition_carries_a_field_from_the_allowed_set() -> None:
+    # A condition with no field is always true: it would run its actions for any dialed number.
+    for ext in _contexts()["fsva_public"]:
+        for n in [*ext.findall("condition"), *ext.findall("condition/regex")]:
+            if n.tag == "condition" and n.get("regex") == "all":
+                continue  # its regex children carry the fields
+            assert n.get("field") in {"destination_number", "${fsva_agent}"}, (ext.get("name"), n.attrib)
+
+
+def test_the_only_transfers_a_caller_can_cause_from_the_public_context_are_the_fallback_and_the_stub() -> (
+    None
+):
+    found = sorted(
+        (ext.get("name", ""), a.get("data", ""))
+        for ext in _contexts()["fsva_public"]
+        for a in ext.iter("action")
+        if a.get("application") == "transfer"
+    )
+    assert found == [
+        ("fsva_agent_esl", "fsva_to_fallback XML fsva_internal"),
+        ("fsva_handoff_stub", "${destination_number} XML fsva_internal"),
+    ]
+
+
+def test_the_inbound_list_is_default_deny_with_only_the_private_ranges() -> None:
+    lst = next(n for n in ET.parse(CONF).iter("list") if n.get("name") == "fsva_in")
+    assert lst.get("default") == "deny"
+    assert [(n.get("type"), n.get("cidr")) for n in lst.findall("node")] == [
+        ("allow", "127.0.0.0/8"),
+        ("allow", "10.0.0.0/8"),
+        ("allow", "172.16.0.0/12"),
+        ("allow", "192.168.0.0/16"),
+    ]
 
 
 def test_the_acl_has_no_fail_context_and_calls_are_not_password_gated() -> None:
