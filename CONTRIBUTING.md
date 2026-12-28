@@ -29,6 +29,10 @@ Split a function that breaks a limit into helpers. If splitting would only sprea
 
 One module is waived: `src/fsva/session/session.py` is a single-actor state machine. Its cap is its current size in `WAIVERS` in `tools/check_size.py`. It must not grow.
 
+## Comments
+
+A comment says why, in one line, when the code cannot show it. Do not restate what the code does, do not record history ("changed from", "used to") and do not excuse a shortcut. Delete commented-out code: `ruff` rejects it (rule `ERA001`). A comment that restates or records history cannot be checked without false positives, so review catches it.
+
 ## Extension points
 
 Add a provider or transport by implementing a Protocol. Do not edit the session.
