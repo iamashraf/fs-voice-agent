@@ -76,7 +76,7 @@ async def test_reliable_judge_failing_a_case_exits_one(tmp_path: Path) -> None:
     assert (
         await amain(
             _argv(tmp_path),
-            transport=Fake(fail_reply="Agent replied: We are at 12 Example Street, Springfield."),
+            transport=Fake(fail_reply="We are at 12 Example Street, Springfield."),
         )
         == 1
     )
