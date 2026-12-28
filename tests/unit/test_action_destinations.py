@@ -50,7 +50,7 @@ async def test_an_injected_destination_goes_to_the_fallback_and_is_never_logged(
         rig = await _rig(monkeypatch, CallAction("transfer", value))
     assert rig.control.transfers == [rig.session.agent.fallback]
     assert [r for r in caplog.records if getattr(r, "fsva_event", "") == "transfer_destination_refused"]
-    assert not value or (value not in caplog.text and value not in repr([r.__dict__ for r in caplog.records]))
+    assert not value or value not in _logged(caplog.records)
 
 
 async def test_a_none_destination_is_the_fallback_without_a_refusal(
@@ -88,3 +88,16 @@ async def test_a_failing_call_action_logs_the_exception_type_not_its_text(
     failed = [r for r in caplog.records if getattr(r, "fsva_event", "") == "call_action_failed"]
     assert failed and failed[0].__dict__["fsva_fields"]["error"] == "RuntimeError"
     assert "CANARY-91bc" not in caplog.text
+
+
+def _logged(records: list[logging.LogRecord]) -> str:
+    """What a log reader sees: each message and its structured fields. Not the record's own clock and ids
+    (created, msecs, process, thread): a number such as 1001 can turn up in those by chance."""
+    return "\n".join(r.getMessage() + " " + repr(r.__dict__.get("fsva_fields", "")) for r in records)
+
+
+def test_the_logged_text_ignores_the_records_own_clock_and_ids_but_not_a_field_value() -> None:
+    clean = logging.makeLogRecord({"msg": "x", "created": 1766001001.5, "process": 41001, "msecs": 1001.0})
+    leaky = logging.makeLogRecord({"msg": "x", "fsva_fields": {"destination": "1001"}})
+    assert "1001" not in _logged([clean])
+    assert "1001" in _logged([leaky])
