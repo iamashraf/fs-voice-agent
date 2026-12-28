@@ -61,6 +61,8 @@ Dial an extension to choose. Both end in the same state: the call parked with `m
 | Caller hangs up while placing | script ends | placer sees it, stops nothing, closes |
 | Bad uuid or agent name from FreeSWITCH | not applicable | fallback, no command sent |
 
+An older `.env` needs a line `FSVA_ESL_KEY=<random letters and digits>` for ext 5002. `scripts/init_env.sh` makes one for a new `.env`.
+
 Both paths share the option string in `src/fsva/placement/placer.py`; a test checks it equals `START_OPTS` in the Lua file.
 
 ## One turn

@@ -107,6 +107,35 @@ Worker log lines (`podman compose logs -f worker`), one JSON object each:
 
 FreeSWITCH log (`podman compose logs -f freeswitch`): `New Channel sofia/fsva/...`, `Processing ... ->5000`, `earshot ws connected: established`. A line starting `fsva_place` with `fallback:` means the call went to the fallback and says why.
 
+## A recorded call
+
+The first 4 of 7 turns of a recorded call on 2026-12-26 (llama3.1:8b, Whisper base.en, Kokoro, through Kamailio). The caller text is the line the test caller played. The agent text is a Whisper caption of the recorded audio. The number is milliseconds from the end of caller speech to the first agent audio heard.
+
+```text
+caller  What time do you open on Saturday?
+agent   [1305 ms] We open at 9 a.m. on Saturday.
+caller  And are you open on Sunday too?
+agent   [1308 ms] No, we're closed on Sundays.
+caller  Where is your store located?
+agent   [1925 ms] Our store is located at 12 example street in Springfield.
+caller  What is your return policy?
+agent   [1492 ms] You can return items within 30 days with a receipt.
+```
+
+## What was observed
+
+Each row is a scenario, how to run it, and what the runs showed.
+
+| Scenario | Command | What was observed |
+|---|---|---|
+| Call from a phone or softphone | `make up`, then dial `sip:5000@127.0.0.1:5080` | 7-turn call with real models: every fact in the FACTS answered right, and an unlisted question gets "I do not have that information". [Setup](real-call.md). baresip 1.1.0 was run, GUI softphones were not |
+| Call from a browser | `make demo`, open http://localhost:8088 | Chrome received 842 RTP packets from the agent in 16 s |
+| Interrupt the agent | speak over the agent on any call; `make verify-live` checks it | Playout stops in about 0.3 s (294 and 297 ms in two fake-provider calls, measured by the test caller). The history keeps the heard part marked `[interrupted]` |
+| Lose the worker | `make verify-live` | Stopped or killed worker: the caller hears a fallback tone and FreeSWITCH ends the call. About 3 s after a kill |
+| Hand off to a person | ask for a person on a call | `transfer_to_person` ran in a separate real call. The call ended as `transferred` |
+| Test with no keys | `make verify` | 652 tests pass. No containers, no network |
+| Put Kamailio in front | `COMPOSE_PROFILES=fake,kamailio podman compose up -d --build` | `make verify-live` builds this profile too and runs one call through it |
+
 ## Real models
 
 The `real` profile runs Whisper and Kokoro in the worker container and Ollama on the host (`ollama pull llama3.1:8b`, port 11434). The container reaches Ollama at `host.containers.internal`. The default model needs about 7 GB of RAM: on a 16 GB class machine, stop other loaded models first (`ollama ps`, `ollama stop <name>`).
@@ -169,6 +198,12 @@ uv run python tools/sip_call.py --target 127.0.0.1:5060 --scenario conversation
 - `make verify-live` runs one call through Kamailio.
 
 ## Tracing
+
+![One call traced across Kamailio, FreeSWITCH, the dispatcher and the worker](trace.gif)
+
+Every hop logs the same call. Kamailio logs the SIP Call-ID, FreeSWITCH logs the Call-ID with its call uuid, and the dispatcher and worker log the uuid. `tools/trace_call.py <call-id or uuid>` reads the four container logs and prints this timeline. It can also post the call as one OTLP trace. The GIF below shows that trace in Langfuse: one span per hop and one per turn, with timings and event names only.
+
+![The call as a Langfuse trace: the trace list, the span tree, one turn's timings and the Kamailio span](trace-langfuse.gif)
 
 Langfuse can trace real calls, live eval cases and live checks. Tracing is off unless key files exist.
 
