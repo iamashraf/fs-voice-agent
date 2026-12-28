@@ -46,8 +46,8 @@ async def _registered(d: Dispatcher, worker_id: str) -> None:
     raise AssertionError(f"{worker_id} never registered")
 
 
-@pytest.mark.parametrize("capacity", [0, -1, 257, 10**9, "many", None, 1.5, True])
-async def test_a_register_with_a_capacity_outside_1_to_256_is_refused(capacity: object) -> None:
+@pytest.mark.parametrize("capacity", [-1, 257, 10**9, "many", None, 1.5, True])
+async def test_a_register_with_a_capacity_outside_0_to_256_is_refused(capacity: object) -> None:
     d = Dispatcher(KEY)
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1", capacity=capacity)
@@ -55,7 +55,7 @@ async def test_a_register_with_a_capacity_outside_1_to_256_is_refused(capacity: 
         assert "w1" not in d.registry.workers
 
 
-@pytest.mark.parametrize("capacity", [1, 8, 256])
+@pytest.mark.parametrize("capacity", [0, 1, 8, 256])
 async def test_a_register_with_a_capacity_inside_the_range_is_kept(capacity: int) -> None:
     d = Dispatcher(KEY)
     async with TestClient(TestServer(d.app())) as c:

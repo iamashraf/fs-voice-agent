@@ -190,7 +190,7 @@ class Dispatcher:
     async def _register(self, ws: web.WebSocketResponse, worker_id: str, data: dict[str, Any]) -> bool:
         """False (and the socket closed) when the register is refused: the table is shared by every key holder."""
         capacity = data.get("capacity", 1)
-        if type(capacity) is not int or not 1 <= capacity <= MAX_WORKER_CAPACITY:
+        if type(capacity) is not int or not 0 <= capacity <= MAX_WORKER_CAPACITY:
             log_event(self._log, "register_refused", worker_id=worker_id, why="capacity")
             await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"bad capacity")
             return False
