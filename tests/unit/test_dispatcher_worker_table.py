@@ -19,13 +19,13 @@ from fsva.clock import FakeClock
 from fsva.dispatcher.auth import KEY_HEADER
 from fsva.dispatcher.registry import Registry
 from fsva.dispatcher.server import Dispatcher
-from fsva.testing import TEST_WORKER_KEY, open_roster
+from fsva.testing import open_roster, worker_key_for
 
 KEY = "k"
 
 
 async def _connect(c: TestClient[Any, Any], worker_id: str, **fields: Any) -> aiohttp.ClientWebSocketResponse:
-    ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: TEST_WORKER_KEY})
+    ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: worker_key_for(worker_id)})
     msg = {
         "type": "register",
         "worker_id": worker_id,
@@ -190,15 +190,13 @@ async def test_the_same_socket_may_register_its_own_worker_id_again() -> None:
         ws = await _connect(c, "w1")
         await _registered(d, "w1")
         await ws.send_str(
-            json.dumps(
-                {"type": "register", "worker_id": "w1", "address": "ws://w1-b/e", "agents": ["support"]}
-            )
+            json.dumps({"type": "register", "worker_id": "w1", "agents": ["support"], "capacity": 3})
         )
         for _ in range(100):
-            if d.registry.workers["w1"].address == "ws://w1-b/e":
+            if d.registry.workers["w1"].capacity == 3:
                 break
             await asyncio.sleep(0.01)
-        assert d.registry.workers["w1"].address == "ws://w1-b/e"
+        assert d.registry.workers["w1"].capacity == 3 and not ws.closed
         await ws.close()
 
 

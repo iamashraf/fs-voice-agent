@@ -15,7 +15,7 @@ from earshot_client import EarshotClient
 from fsva.clock import RealClock
 from fsva.dispatcher.server import KEY_HEADER, Dispatcher
 from fsva.replies.base import Message
-from fsva.testing import TEST_WORKER_KEY, logged_reasons, open_roster
+from fsva.testing import TEST_WORKER_KEY, logged_reasons, open_roster, worker_key_for
 from fsva.transport.earshot import EarshotCall
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import fake_providers
@@ -129,7 +129,7 @@ async def _worker_with_control(
         fake_providers(RealClock()),
     )
     ctl = ControlClient(
-        w, str(d_server.make_url("/v1/workers")), TEST_WORKER_KEY, heartbeat_s=0.1, retry_s=0.1
+        w, str(d_server.make_url("/v1/workers")), worker_key_for(worker_id), heartbeat_s=0.1, retry_s=0.1
     )
     task = asyncio.create_task(ctl.run())
     await asyncio.wait_for(ctl.registered.wait(), 2)
@@ -186,7 +186,9 @@ async def test_s15_first_worker_silent_second_takes_call(
     _, _, task_b = await _worker_with_control(server, "w-b", capacity=2)
     async with (
         aiohttp.ClientSession() as http,
-        http.ws_connect(server.make_url("/v1/workers"), headers={KEY_HEADER: TEST_WORKER_KEY}) as silent,
+        http.ws_connect(
+            server.make_url("/v1/workers"), headers={KEY_HEADER: worker_key_for("w-a")}
+        ) as silent,
     ):
         await silent.send_str(
             json.dumps(

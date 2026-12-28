@@ -12,10 +12,13 @@ from typing import Any
 import aiohttp
 
 from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER
+from fsva.dispatcher.auth import REPLACED_CLOSE_CODE
 from fsva.metrics.log import LOGGER, log_event
 from fsva.worker.worker import Worker
 
 MAX_BACKOFF_S = 15.0
+REPLACED_MIN_BACKOFF_S = 5.0  # another process took this id: do not fight it in a tight loop
+REPLACED_MAX_BACKOFF_S = 30.0
 
 
 class ControlClient:
@@ -37,6 +40,7 @@ class ControlClient:
         self._sleep = sleep
         self._jitter = jitter
         self._fails = 0
+        self._replaced = 0  # closes with 4001 in a row
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._log = logging.getLogger(LOGGER + ".control")
         worker.on_call_ended = self.call_ended
@@ -69,11 +73,21 @@ class ControlClient:
                             await self._on_message(data)
                     finally:
                         hb.cancel()
+                    if ws.close_code == REPLACED_CLOSE_CODE:
+                        self._replaced += 1
+                        log_event(self._log, "worker_replaced", closes=self._replaced)
+                    else:
+                        self._replaced = 0
             except (aiohttp.ClientError, OSError, ValueError, KeyError, TypeError) as e:
                 log_event(self._log, "control_down", error=type(e).__name__)
             self._ws = None
             self.registered.clear()
             delay = min(MAX_BACKOFF_S, self._retry * 2 ** min(self._fails, 10))
+            if self._replaced:
+                delay = min(
+                    REPLACED_MAX_BACKOFF_S,
+                    max(REPLACED_MIN_BACKOFF_S, self._retry * 2 ** min(self._fails + self._replaced, 10)),
+                )
             self._fails += 1
             await self._sleep(delay * (0.5 + self._jitter() / 2))
 
@@ -86,6 +100,8 @@ class ControlClient:
             "agents": list(c.agents),
             "capacity": c.capacity,
             "calls": list(self._worker.calls),
+            # the dispatcher frees any reservation it holds for this worker that is not listed here
+            "reserved": list(self._worker.reservations),
         }
 
     async def _heartbeat(self) -> None:

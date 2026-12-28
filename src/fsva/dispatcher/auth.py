@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 
 KEY_HEADER = "X-Fsva-Key"
+REPLACED_CLOSE_CODE = 4001  # the dispatcher closes a worker socket with this when its id is taken over
 
 
 def same_secret(a: str, b: str) -> bool:

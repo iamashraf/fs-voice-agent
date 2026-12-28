@@ -93,7 +93,7 @@ async def test_dispatcher_bad_control_message_logs_the_type_only(
     monkeypatch.setattr(d, "_register", lambda *a, **k: (_ for _ in ()).throw(ValueError(CANARY)))
     async with TestClient(TestServer(d.app())) as c:
         ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: TEST_WORKER_KEY})
-        await ws.send_str(json.dumps({"type": "register", "worker_id": "w"}))
+        await ws.send_str(json.dumps({"type": "register", "worker_id": "w1"}))
         await ws.receive()
     assert CANARY not in caplog.text
     assert '"error":"ValueError"' in caplog.text

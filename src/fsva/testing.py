@@ -26,19 +26,30 @@ from fsva.turn.endpoint import RuleEndOfTurn
 from fsva.turn.vad import EnergyVad
 from fsva.worker.factory import make_engine
 
-TEST_WORKER_KEY = "test-worker-key-" + "w" * 24
+
+def worker_key_for(worker_id: str) -> str:
+    """The key the test roster holds for this worker id."""
+    return f"test-key-{worker_id}-".ljust(40, "x")
+
+
+TEST_WORKER_KEY = worker_key_for("w1")
+TEST_WORKER_IDS = ("w1", "w2", "w3", "w-a", "w-b", "w")
 
 
 def open_roster(*worker_ids: str) -> Roster:
-    """A roster in which TEST_WORKER_KEY belongs to the first id (default "w"). For tests only."""
-    ids = worker_ids or ("w",)
-    first = RosterEntry(
-        ids[0], hashlib.sha256(TEST_WORKER_KEY.encode()).hexdigest(), "ws://w/e", ("support",), 256
+    """A roster with one entry per id, each with its own key (worker_key_for). For tests only."""
+    return Roster(
+        [
+            RosterEntry(
+                i,
+                hashlib.sha256(worker_key_for(i).encode()).hexdigest(),
+                f"ws://{i}/earshot",
+                ("support", "other"),
+                256,
+            )
+            for i in worker_ids or TEST_WORKER_IDS
+        ]
     )
-    rest = [
-        RosterEntry(i, hashlib.sha256(i.encode()).hexdigest(), "ws://w/e", ("support",), 256) for i in ids[1:]
-    ]
-    return Roster([first, *rest])
 
 
 def logged_reasons(caplog: Any) -> list[dict[str, Any]]:

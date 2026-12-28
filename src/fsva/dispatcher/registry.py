@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from fsva.clock import Clock
 
@@ -24,6 +24,7 @@ class WorkerInfo:
     last_seen: float = 0.0
     connected: bool = True
     draining: bool = False
+    epoch: int = 1  # counts the registers of this id; a takeover makes it grow
 
 
 @dataclass(frozen=True)
@@ -50,10 +51,29 @@ class Registry:
         self.reservations: dict[str, Reservation] = {}
         self.on_expired: Callable[[int], None] | None = None
 
-    def register(
-        self, worker_id: str, address: str, agents: Iterable[str], capacity: int, calls: set[str]
+    def register(  # noqa: PLR0913  one register message, one parameter per field
+        self,
+        worker_id: str,
+        address: str,
+        agents: Iterable[str],
+        capacity: int,
+        calls: set[str],
+        reserved: Iterable[str] = (),
+        sock: int = 0,
     ) -> WorkerInfo:
+        old = self.workers.get(worker_id)
         w = WorkerInfo(worker_id, address, frozenset(agents), capacity, set(calls), self._clock.now())
+        w.epoch = old.epoch + 1 if old is not None else 1
+        # A reservation survives only if the worker says it still holds it. It moves to the new socket;
+        # the rest are freed now (a restarted worker holds none), not after the 5 s expiry.
+        live = set(reserved) | set(calls)
+        for uuid, r in list(self.reservations.items()):
+            if r.worker_id != worker_id:
+                continue
+            if uuid in live:
+                self.reservations[uuid] = replace(r, sock=sock)
+            else:
+                del self.reservations[uuid]
         # No drain is inherited: the worker re-sends "draining" right after it registers (control.py).
         self.workers[worker_id] = w
         return w

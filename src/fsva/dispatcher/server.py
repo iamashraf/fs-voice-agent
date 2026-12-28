@@ -17,9 +17,10 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from fsva.clock import Clock, RealClock
 from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER  # re-export: old import path
+from fsva.dispatcher.auth import REPLACED_CLOSE_CODE as REPLACED_CLOSE_CODE
 from fsva.dispatcher.auth import same_secret
 from fsva.dispatcher.registry import MAX_WORKER_CAPACITY, Registry, Reservation, WorkerInfo
-from fsva.dispatcher.roster import Roster
+from fsva.dispatcher.roster import Roster, RosterEntry
 from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
@@ -77,11 +78,11 @@ class Dispatcher:
     def _authorized(self, request: web.Request) -> bool:
         return same_secret(request.headers.get(KEY_HEADER, ""), self._key)
 
-    def _worker_authorized(self, request: web.Request) -> bool:
-        ok = self._roster.match(request.headers.get(KEY_HEADER, "")) is not None
-        if not ok:
+    def _worker_entry(self, request: web.Request) -> RosterEntry | None:
+        entry = self._roster.match(request.headers.get(KEY_HEADER, ""))
+        if entry is None:
             self.metrics.worker_auth_refused.inc()  # no label: a client chooses nothing that is counted
-        return ok
+        return entry
 
     async def _metrics(self, request: web.Request) -> web.Response:
         self.registry.expire()  # expiry is lazy; count it now
@@ -164,7 +165,8 @@ class Dispatcher:
             self._pending.pop((id(ws), req_id), None)
 
     async def _workers_ws(self, request: web.Request) -> web.StreamResponse:
-        if not self._worker_authorized(request):
+        entry = self._worker_entry(request)
+        if entry is None:
             return web.Response(status=401, text="denied")
         ws = web.WebSocketResponse(heartbeat=WS_HEARTBEAT_S)
         await ws.prepare(request)
@@ -176,13 +178,14 @@ class Dispatcher:
                 data: dict[str, Any] = json.loads(msg.data)
                 kind = data.get("type")
                 if kind == "register":
-                    new_id = str(data["worker_id"])
-                    if worker_id is not None and new_id != worker_id:  # one identity per socket
-                        await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"one worker id per socket")
+                    claimed = data.get("worker_id", entry.worker_id)
+                    if claimed != entry.worker_id:  # the key says who this is
+                        log_event(self._log, "register_refused", worker_id=entry.worker_id, why="identity")
+                        await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"not this key's worker id")
                         break
-                    if not await self._register(ws, new_id, data):
+                    if not await self._register(ws, entry, data):
                         break
-                    worker_id = new_id
+                    worker_id = entry.worker_id
                 elif worker_id is None:
                     break  # register must come first
                 else:
@@ -196,27 +199,46 @@ class Dispatcher:
                 log_event(self._log, "worker_gone", worker_id=worker_id)
         return ws
 
-    async def _register(self, ws: web.WebSocketResponse, worker_id: str, data: dict[str, Any]) -> bool:
-        """False (and the socket closed) when the register is refused: the table is shared by every key holder."""
+    async def _register(self, ws: web.WebSocketResponse, entry: RosterEntry, data: dict[str, Any]) -> bool:
+        """False (and the socket closed) when the register is refused. Id, address, agents and capacity limits
+        come from the roster; the message may only narrow them."""
+        worker_id = entry.worker_id
         capacity = data.get("capacity", 1)
         if type(capacity) is not int or not 0 <= capacity <= MAX_WORKER_CAPACITY:
             log_event(self._log, "register_refused", worker_id=worker_id, why="capacity")
             await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"bad capacity")
             return False
+        said = data.get("agents")
+        agents = set(entry.agents) if said is None else set(entry.agents) & {str(a) for a in said}
+        old = self._sockets.get(worker_id)
         self.registry.register(
             worker_id,
-            str(data["address"]),
-            data.get("agents", []),
-            capacity,
+            entry.address,
+            agents,
+            min(capacity, entry.max_capacity),
             set(data.get("calls", [])),
+            set(data.get("reserved", [])),
+            id(ws),
         )
-        self._sockets[worker_id] = ws
-        log_event(self._log, "worker_registered", worker_id=worker_id, calls=len(data.get("calls", [])))
+        self._sockets[worker_id] = ws  # the new socket owns the id before the old one is closed
+        log_event(
+            self._log,
+            "worker_registered",
+            worker_id=worker_id,
+            calls=len(data.get("calls", [])),
+            epoch=self.registry.workers[worker_id].epoch,
+        )
+        if old is not None and old is not ws and not old.closed:
+            self.metrics.worker_replaced.inc()
+            log_event(self._log, "worker_replaced", worker_id=worker_id)
+            await old.close(code=REPLACED_CLOSE_CODE, message=b"replaced by a new register")
         return True
 
     def _on_worker_msg(
         self, worker_id: str, ws: web.WebSocketResponse, kind: object, data: dict[str, Any]
     ) -> None:
+        if self._sockets.get(worker_id) is not ws:
+            return  # checked when applied: a message read before a takeover must not act after it
         if kind == "heartbeat":
             self.registry.heartbeat(worker_id, set(data.get("calls", [])))
         elif kind in ("reserved", "refused"):
