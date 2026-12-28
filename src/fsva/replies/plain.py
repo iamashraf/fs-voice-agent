@@ -89,6 +89,9 @@ class PlainReplyEngine:
         self._max = max_llm_calls
         self._log = logger or logging.getLogger(LOGGER + ".replies")
         self._tools = {t.name: t for t in agent.tools}
+        self._abuse_warned = (
+            False  # set when the warning is emitted: what the caller heard of it is irrelevant
+        )
 
     async def reply(self, request: ReplyRequest) -> AsyncIterator[ReplyEvent]:
         messages: list[dict[str, Any]] = [{"role": "system", "content": self._agent.instructions}]
@@ -131,13 +134,15 @@ class PlainReplyEngine:
             log_reason(self._log, Reason.EMERGENCY, call_id=self._call_id, tool=END_TOOL)
             return [TextDelta(a.emergency_line), *_fixed(END_TOOL, CallAction("hangup"))]
         if a.abuse_when and a.abuse_warning_line and re.search(a.abuse_when, last, re.IGNORECASE):
-            # startswith, not ==: the stored text may end with [interrupted]
-            warned = any(
+            # The flag covers a warning the caller cut off (stored as a prefix, or not stored at all).
+            # startswith, not ==: a fully heard warning may still end with [interrupted].
+            warned = self._abuse_warned or any(
                 m.role == "assistant" and m.content.strip().startswith(a.abuse_warning_line)
                 for m in request.history
             )
             if not warned:
                 log_reason(self._log, Reason.ABUSE_WARNED, call_id=self._call_id)
+                self._abuse_warned = True
                 return [TextDelta(a.abuse_warning_line)]
             if dest := a.destination(None):
                 return [TextDelta(a.transfer_line), *_fixed(TRANSFER_TOOL, CallAction("transfer", dest))]
