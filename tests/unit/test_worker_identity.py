@@ -4,6 +4,7 @@ agents and capacity. A second socket with the same key takes the id over; the fi
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import json
 from typing import Any
@@ -274,3 +275,76 @@ async def test_takeovers_are_counted_every_time_but_logged_at_most_every_ten_sec
         await _open(c, "w1")
         await _until(lambda: d.registry.workers["w1"].epoch == 5)
         assert sum("worker_replaced" in r.getMessage() for r in caplog.records) == 2
+
+
+async def test_a_failing_background_close_is_retrieved_and_the_task_set_empties() -> None:
+    loop = asyncio.get_running_loop()
+    unretrieved: list[dict[str, Any]] = []
+    loop.set_exception_handler(lambda _l, ctx: unretrieved.append(ctx))
+    d = _d()
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")
+        await _until(lambda: "w1" in d.registry.workers)
+
+        async def boom(**_: Any) -> bool:
+            raise RuntimeError("close failed")
+
+        d._sockets["w1"].close = boom  # type: ignore[method-assign]
+        await _open(c, "w1")
+        await _until(lambda: d.registry.workers["w1"].epoch == 2)
+        await _until(lambda: not d._closing)
+        gc.collect()
+        await asyncio.sleep(0)
+    assert unretrieved == []
+
+
+async def test_close_tasks_still_running_at_shutdown_are_cancelled() -> None:
+    d = _d()
+    seen: list[asyncio.Task[None]] = []
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")
+        await _until(lambda: "w1" in d.registry.workers)
+        hang = asyncio.Event()
+
+        async def mute(**_: Any) -> bool:
+            await hang.wait()
+            return True
+
+        d._sockets["w1"].close = mute  # type: ignore[method-assign]
+        await _open(c, "w1")
+        await _until(lambda: bool(d._closing))
+        seen.extend(d._closing)
+    await asyncio.sleep(0)
+    assert seen and all(t.done() for t in seen)
+
+
+async def test_a_heartbeat_without_calls_is_refused_not_read_as_an_empty_list() -> None:
+    d = _d()
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _open(c, "w1", calls=["c-1"])
+        await _until(lambda: "w1" in d.registry.workers)
+        await ws.send_str(json.dumps({"type": "heartbeat"}))
+        assert await _close_code(ws) == WSCloseCode.POLICY_VIOLATION
+        assert d.registry.workers["w1"].calls == {"c-1"}
+
+
+@pytest.mark.parametrize("bad", ["support", [1], [""], ["x" * 65], ["a"] * 40])
+async def test_a_register_with_a_bad_agents_list_is_refused(bad: Any) -> None:
+    d = _d()
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _open(c, "w1", agents=bad)
+        assert await _close_code(ws) == WSCloseCode.POLICY_VIOLATION
+        assert d.registry.workers == {}
+
+
+async def test_a_placement_racing_a_takeover_on_one_worker_fails_once_to_the_fallback() -> None:
+    d = Dispatcher(PLACE_KEY, open_roster("w1"))
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")  # never answers a reserve
+        await _until(lambda: "w1" in d.registry.workers)
+        placing = asyncio.create_task(d.place("call-1", "support", set()))
+        await _until(lambda: bool(d._pending))
+        await _open(c, "w1")  # a restart takes the id over while the reserve is out
+        await _until(lambda: d.registry.workers["w1"].epoch == 2)
+        assert await asyncio.wait_for(placing, 2) is None
+        assert d.registry.reservations == {}

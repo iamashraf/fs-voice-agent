@@ -81,6 +81,8 @@ class Dispatcher:
         return app
 
     async def _close_sockets(self, app: web.Application) -> None:
+        for task in list(self._closing):
+            task.cancel()
         for ws in list(self._sockets.values()):
             await ws.close(code=WSCloseCode.GOING_AWAY, message=b"dispatcher shutdown")
 
@@ -94,11 +96,10 @@ class Dispatcher:
             self._logged_at[event] = now
             log_event(self._log, event, **fields)
 
-    def _id_list(self, value: object, worker_id: str, limit: int) -> list[str] | None:
-        """A list of call ids, or None. Each is text of 1 to 64 characters; the list is no longer than the
-        worker's max capacity plus the reservations this dispatcher holds for it."""
-        held = sum(1 for r in self.registry.reservations.values() if r.worker_id == worker_id)
-        if not isinstance(value, list) or len(value) > limit + held:
+    @staticmethod
+    def _id_list(value: object, limit: int) -> list[str] | None:
+        """A list of ids, or None. Each is text of 1 to 64 characters and the list has at most limit items."""
+        if not isinstance(value, list) or len(value) > limit:
             return None
         if not all(isinstance(v, str) and 1 <= len(v) <= MAX_ID_CHARS for v in value):
             return None
@@ -107,12 +108,19 @@ class Dispatcher:
     async def _lists_pass(
         self, ws: web.WebSocketResponse, entry: RosterEntry, kind: object, data: dict[str, Any]
     ) -> bool:
-        """Register and heartbeat carry call-id lists. A bad one closes the socket with 1008."""
+        """Register and heartbeat carry id lists. A bad one closes the socket with 1008. A heartbeat must carry
+        calls: a missing list is not read as "no calls". The call lists may hold the worker's max capacity plus
+        the reservations this dispatcher holds for it; the agents list at most the roster's agents."""
         if kind not in ("register", "heartbeat"):
             return True
-        for field in ("calls", "reserved"):
-            if field in data:
-                ids = self._id_list(data[field], entry.worker_id, entry.max_capacity)
+        held = sum(1 for r in self.registry.reservations.values() if r.worker_id == entry.worker_id)
+        limits = {"calls": entry.max_capacity + held, "reserved": entry.max_capacity + held}
+        if kind == "register":
+            limits["agents"] = len(entry.agents)
+        required = ("calls",) if kind == "heartbeat" else ()
+        for field in set(limits) | set(required):
+            if field in data or field in required:
+                ids = self._id_list(data.get(field), limits[field])
                 if ids is None:
                     log_event(
                         self._log, "register_refused", worker_id=entry.worker_id, why="lists", kind=kind
@@ -288,8 +296,15 @@ class Dispatcher:
             # Not awaited: a mute old client would hold the close handshake open and stall this new socket.
             task = asyncio.create_task(self._close_replaced(old))
             self._closing.add(task)
-            task.add_done_callback(self._closing.discard)
+            task.add_done_callback(self._close_done)
         return True
+
+    def _close_done(self, task: asyncio.Task[None]) -> None:
+        self._closing.discard(task)
+        if (
+            not task.cancelled() and task.exception() is not None
+        ):  # read it, so asyncio does not log "never retrieved"
+            log_event(self._log, "worker_close_failed", error=type(task.exception()).__name__)
 
     async def _close_replaced(self, old: web.WebSocketResponse) -> None:
         await old.close(code=REPLACED_CLOSE_CODE, message=b"replaced by a new register")

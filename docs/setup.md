@@ -51,6 +51,8 @@ podman compose logs worker-real | grep providers    # stt=whisper:base.en llm=ol
 - No two secrets may be equal, and each may hold only letters, digits and `- _ . ~`. The script refuses anything else and names the variable.
 - One worker process per roster entry. A second process with the same key takes the id over and the first is closed (code 4001). The closed worker waits 2.5 to 30 s before it tries again (5 to 30 s, halved at worst by jitter), so two processes with one key slow down instead of fighting.
 - The id is owned by a socket, not by the epoch number. The epoch only counts the registers and shows up in logs. A stolen worker key is a stolen worker identity: whoever holds it can take the id over. The fix is to rotate: put a new key in `.env`, run `scripts/init_env.sh`, restart the dispatcher and that worker.
+- Lowering `max_capacity` in the roster while calls run: that worker is closed with 1008 on its next register or heartbeat, until its calls end.
+- A call placed at the moment a worker restarts, on a one-worker setup, fails once and goes to the fallback. The next call works.
 - If `init_env.sh` refuses a run, it may already have added missing worker keys to `.env`. It says so.
 
 ## If it does not start
