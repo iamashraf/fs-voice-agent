@@ -50,8 +50,9 @@ class Dispatcher:
         self.registry.on_expired = lambda n: self.metrics.expired.inc(n)
         self._reserve_timeout = reserve_timeout_s
         self._sockets: dict[str, web.WebSocketResponse] = {}
-        self._pending: dict[str, asyncio.Future[bool]] = {}
-        self._seq = 0
+        self._pending: dict[
+            tuple[int, str], asyncio.Future[bool]
+        ] = {}  # (socket, req_id): only that socket answers
         self._log = logging.getLogger(LOGGER + ".dispatcher")
 
     def app(self) -> web.Application:
@@ -124,7 +125,8 @@ class Dispatcher:
             if answer == "reserved":
                 self.metrics.placements.inc(outcome="ok")
                 log_event(self._log, "placed", call_uuid=call_uuid, worker_id=w.worker_id)
-                return self.registry.reserve(call_uuid, w.worker_id, agent, token)
+                sock = self._sockets.get(w.worker_id)
+                return self.registry.reserve(call_uuid, w.worker_id, agent, token, id(sock) if sock else 0)
             outcome = answer
         self.metrics.placements.inc(outcome=outcome)
         return None
@@ -135,10 +137,9 @@ class Dispatcher:
         ws = self._sockets.get(w.worker_id)
         if ws is None or ws.closed:
             return "error"
-        self._seq += 1
-        req_id = f"r{self._seq}"
+        req_id = secrets.token_urlsafe(16)
         fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        self._pending[req_id] = fut
+        self._pending[(id(ws), req_id)] = fut
         try:
             await ws.send_json(
                 {"type": "reserve", "req_id": req_id, "call_uuid": call_uuid, "agent": agent, "token": token}
@@ -148,7 +149,7 @@ class Dispatcher:
             log_event(self._log, "worker_silent", worker_id=w.worker_id, call_uuid=call_uuid)
             return "error"
         finally:
-            self._pending.pop(req_id, None)
+            self._pending.pop((id(ws), req_id), None)
 
     async def _workers_ws(self, request: web.Request) -> web.StreamResponse:
         if not self._authorized(request):
@@ -163,13 +164,13 @@ class Dispatcher:
                 data: dict[str, Any] = json.loads(msg.data)
                 kind = data.get("type")
                 if kind == "register":
-                    worker_id = str(data["worker_id"])
-                    if not await self._register(ws, worker_id, data):
+                    if not await self._register(ws, str(data["worker_id"]), data):
                         break
+                    worker_id = str(data["worker_id"])
                 elif worker_id is None:
                     break  # register must come first
                 else:
-                    self._on_worker_msg(worker_id, kind, data)
+                    self._on_worker_msg(worker_id, ws, kind, data)
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             log_event(self._log, "bad_control_message", worker_id=worker_id, error=type(e).__name__)
         finally:
@@ -197,15 +198,17 @@ class Dispatcher:
         log_event(self._log, "worker_registered", worker_id=worker_id, calls=len(data.get("calls", [])))
         return True
 
-    def _on_worker_msg(self, worker_id: str, kind: object, data: dict[str, Any]) -> None:
+    def _on_worker_msg(
+        self, worker_id: str, ws: web.WebSocketResponse, kind: object, data: dict[str, Any]
+    ) -> None:
         if kind == "heartbeat":
             self.registry.heartbeat(worker_id, set(data.get("calls", [])))
         elif kind in ("reserved", "refused"):
-            fut = self._pending.get(str(data.get("req_id")))
+            fut = self._pending.get((id(ws), str(data.get("req_id"))))
             if fut is not None and not fut.done():
                 fut.set_result(kind == "reserved")
         elif kind == "call_ended":
-            self.registry.call_ended(worker_id, str(data.get("call_uuid")))
+            self.registry.call_ended(worker_id, str(data.get("call_uuid")), id(ws))
             log_event(
                 self._log,
                 "call_ended",

@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from fsva.clock import Clock
 
 HEARTBEAT_TIMEOUT_S = 6.0
-RESERVATION_TTL_S = 5.0
 MAX_WORKER_CAPACITY = (
     256  # a register claiming more is refused: one shared key must not let a worker claim every call
 )
+RESERVATION_TTL_S = 5.0
 
 
 @dataclass
@@ -33,6 +33,7 @@ class Reservation:
     agent: str
     token: str
     expires_at: float
+    sock: int = 0  # id of the control socket the reserve went out on; 0 when unknown
 
 
 class Registry:
@@ -75,8 +76,10 @@ class Registry:
         if w is not None:
             w.draining = True
 
-    def call_ended(self, worker_id: str, call_uuid: str) -> None:
-        self.reservations.pop(call_uuid, None)
+    def call_ended(self, worker_id: str, call_uuid: str, sock: int = 0) -> None:
+        held = self.reservations.get(call_uuid)
+        if held is not None and held.worker_id == worker_id and (not held.sock or held.sock == sock):
+            del self.reservations[call_uuid]  # only the worker and socket that hold it can end it
         w = self.workers.get(worker_id)
         if w is not None:
             w.calls.discard(call_uuid)
@@ -111,7 +114,7 @@ class Registry:
         ]
         return sorted(ok, key=lambda w: (-self.free(w.worker_id), w.worker_id))
 
-    def reserve(self, call_uuid: str, worker_id: str, agent: str, token: str) -> Reservation:
-        r = Reservation(call_uuid, worker_id, agent, token, self._clock.now() + self._ttl)
+    def reserve(self, call_uuid: str, worker_id: str, agent: str, token: str, sock: int = 0) -> Reservation:
+        r = Reservation(call_uuid, worker_id, agent, token, self._clock.now() + self._ttl, sock)
         self.reservations[call_uuid] = r
         return r

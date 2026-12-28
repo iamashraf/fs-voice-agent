@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
 import aiohttp
@@ -12,7 +13,9 @@ import pytest
 from aiohttp import WSCloseCode
 from aiohttp.test_utils import TestClient, TestServer
 
+from fsva.clock import FakeClock
 from fsva.dispatcher.auth import KEY_HEADER
+from fsva.dispatcher.registry import Registry
 from fsva.dispatcher.server import Dispatcher
 
 KEY = "k"
@@ -76,3 +79,59 @@ async def _ask_w1_while_w2_answers(d: Dispatcher, w2_reply_type: str) -> tuple[A
         await w1.close()
         await w2.close()
         return result, str(req["req_id"])
+
+
+async def test_another_worker_cannot_answer_a_reserve_that_was_sent_to_a_different_worker() -> None:
+    d = Dispatcher(KEY, reserve_timeout_s=0.3)
+    result, _ = await _ask_w1_while_w2_answers(d, "reserved")
+    assert result is None  # w1 never answered: the call is not placed on w1 because w2 said so
+
+
+async def test_a_new_socket_of_the_same_worker_id_cannot_answer_a_reserve_sent_on_the_old_one() -> None:
+    d = Dispatcher(KEY, reserve_timeout_s=0.3)
+    async with TestClient(TestServer(d.app())) as c:
+        old = await _connect(c, "w1")
+        await _registered(d, "w1")
+        placing = asyncio.create_task(d.place("call-1", "support", set()))
+        req = json.loads((await asyncio.wait_for(old.receive(), 2)).data)
+        new = await _connect(c, "w1", address="ws://w1-new/e")  # a restart, or a thief with the shared key
+        await asyncio.sleep(0.05)
+        await new.send_str(json.dumps({"type": "reserved", "req_id": req["req_id"]}))
+        assert await placing is None
+        await old.close()
+        await new.close()
+
+
+async def test_the_reserve_request_id_cannot_be_guessed_from_a_counter() -> None:
+    d = Dispatcher(KEY, reserve_timeout_s=0.2)
+    _, first = await _ask_w1_while_w2_answers(d, "refused")
+    _, second = await _ask_w1_while_w2_answers(d, "refused")
+    assert first != second and len(first) >= 16 and not re.fullmatch(r"r\d+", first)
+
+
+def _reg() -> Registry:
+    reg = Registry(FakeClock())
+    reg.register("w1", "ws://w1/e", {"support"}, capacity=2, calls=set())
+    reg.register("w2", "ws://w2/e", {"support"}, capacity=2, calls=set())
+    return reg
+
+
+def test_a_call_ended_from_another_worker_leaves_the_reservation_alone() -> None:
+    reg = _reg()
+    reg.reserve("c1", "w1", "support", "t")
+    reg.call_ended("w2", "c1")
+    assert "c1" in reg.reservations and reg.free("w1") == 1
+
+
+def test_a_call_ended_from_the_owner_clears_its_reservation() -> None:
+    reg = _reg()
+    reg.reserve("c1", "w1", "support", "t", sock=11)
+    reg.call_ended("w1", "c1", sock=11)
+    assert "c1" not in reg.reservations and reg.free("w1") == 2
+
+
+def test_a_call_ended_from_another_socket_of_the_same_worker_id_leaves_the_reservation_alone() -> None:
+    reg = _reg()
+    reg.reserve("c1", "w1", "support", "t", sock=11)
+    reg.call_ended("w1", "c1", sock=12)
+    assert "c1" in reg.reservations
