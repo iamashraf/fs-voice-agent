@@ -164,6 +164,8 @@ async def _judge_all(
     items = load_calibration(a.calibration or cases_path.with_name("calibration.toml"))
     cal: Calibration = await calibrate(judge, items, criteria, "2m" if jobs else "0")
     print(f"judge reliable={cal.reliable}" + (f" misses={','.join(cal.misses)}" if cal.misses else ""))
+    for e in cal.errors:
+        print(f"judge error {e}")
     _phase("2 calibration", t0)
     t0 = time.perf_counter()  # phase 3
     scores: list[Score] = []

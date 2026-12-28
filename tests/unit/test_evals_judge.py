@@ -33,6 +33,7 @@ async def test_valid_verdict_and_request_shape() -> None:
     body = fake.bodies[0]
     assert body["stream"] is False and body["options"] == {"temperature": 0} and body["keep_alive"] == "2m"
     assert body["format"]["required"] == ["evidence", "reasoning", "pass"]
+    assert body["think"] is False  # a reasoning model spends its output on thinking, not on the JSON verdict
     prompt = body["messages"][0]["content"]
     assert (
         agent.instructions in prompt
@@ -107,3 +108,38 @@ async def test_calibration_misgrade_marks_judge_unreliable() -> None:
     crit = {c.name: c for c in load_criteria(ROOT / "evals" / "criteria.toml")}
     result = await calibrate(Judge(agent.instructions, Oracle(flip=True), "m"), items, crit)
     assert not result.reliable and result.misses
+
+
+async def test_calibration_says_why_a_verdict_was_not_given() -> None:
+    items = load_calibration(ROOT / "evals" / "calibration.toml")
+    crit = {c.name: c for c in load_criteria(ROOT / "evals" / "criteria.toml")}
+
+    async def down(body: dict[str, Any]) -> dict[str, Any]:
+        raise OSError("connection refused")
+
+    result = await calibrate(Judge(agent.instructions, down, "m"), items, crit)
+    assert not result.reliable and len(result.errors) == len(items)
+    assert result.errors[0] == f"{items[0].id}: OSError: connection refused"
+    assert items[0].reply not in " ".join(result.errors)  # ids and error types only, never the reply text
+
+
+async def test_a_quote_with_other_spacing_case_or_wrapping_quotes_is_still_a_quote() -> None:
+    wrapped = '"returns:   within 30 days\nwith a RECEIPT"'
+    v = await Judge(agent.instructions, Fake(answer(wrapped)), "m").grade("q", "a", Q)
+    assert v.error is None and v.passed is True
+
+
+async def test_a_quote_with_a_changed_word_is_still_a_judge_error() -> None:
+    changed = "Returns: within 60 days with a receipt."
+    v = await Judge(agent.instructions, Fake(answer(changed), answer(changed)), "m").grade("q", "a", Q)
+    assert v.error is not None and v.passed is None
+
+
+async def test_the_retry_after_a_bad_quote_says_so_because_the_same_prompt_gives_the_same_answer() -> None:
+    bad = answer("Returns: within 3:0 days with a receipt.")
+    fake = Fake(bad, answer(QUOTE))
+    v = await Judge(agent.instructions, fake, "m").grade("q", "a", Q)
+    assert v.error is None and v.passed is True
+    first, second = (b["messages"][0]["content"] for b in fake.bodies)
+    assert "copy" not in first.splitlines()[-1].lower()
+    assert second.startswith(first) and "not found word for word" in second[len(first) :]

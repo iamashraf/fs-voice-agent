@@ -54,6 +54,7 @@ class CalItem:
 class Calibration:
     reliable: bool
     misses: tuple[str, ...]
+    errors: tuple[str, ...] = ()  # "item id: error type: message" for each verdict the judge could not give
 
 
 class OllamaTransport:
@@ -72,6 +73,14 @@ class OllamaTransport:
         self.calls += 1
         self.loads += int(out.get("load_duration", 0) > LOAD_NS)
         return out
+
+
+RETRY_NOTE = "\n\nYour last answer was not found word for word in the instructions. Copy the quote exactly, or answer NONE."
+
+
+def _squash(text: str) -> str:
+    """A quote may differ in spacing, case and wrapping quote marks: a 4B model rarely copies those exactly."""
+    return " ".join(text.split()).strip("\"'").casefold()
 
 
 class Judge:
@@ -95,25 +104,31 @@ class Judge:
         ev, why, ok = d["evidence"], d["reasoning"], d["pass"]
         if not (isinstance(ev, str) and isinstance(why, str) and isinstance(ok, bool)):
             raise ValueError("wrong field types")
-        if ev != "NONE" and (not ev.strip() or ev not in self._instructions):
+        if ev != "NONE" and (not ev.strip() or _squash(ev) not in _squash(self._instructions)):
             raise ValueError("evidence is not a quote from the instructions")
         return Verdict(ok, None, ev, why)
 
     async def grade(self, turn: str, reply: str, c: Criterion, keep_alive: str = "2m") -> Verdict:
-        body = {
-            "model": self._model,
-            "messages": [{"role": "user", "content": self._prompt(turn, reply, c)}],
-            "stream": False,
-            "format": SCHEMA,
-            "options": {"temperature": 0},
-            "keep_alive": keep_alive,
-        }
+        note = ""
         err = ""
         for _ in range(2):  # one retry
+            body = {
+                "model": self._model,
+                "messages": [{"role": "user", "content": self._prompt(turn, reply, c) + note}],
+                "stream": False,
+                "format": SCHEMA,
+                "think": False,
+                "options": {"temperature": 0},
+                "keep_alive": keep_alive,
+            }
             try:
                 return self._parse(await self._transport(body))
             except (ValueError, KeyError, TypeError, OSError, TimeoutError, aiohttp.ClientError) as e:
                 err = f"{type(e).__name__}: {e}"
+                if isinstance(
+                    e, ValueError
+                ):  # at temperature 0 the same prompt gives the same answer: change it
+                    note = RETRY_NOTE
         return Verdict(None, err)
 
 
@@ -138,9 +153,12 @@ async def calibrate(
 ) -> Calibration:
     """Any misgrade, or a verdict the judge could not give, makes the judge unreliable."""
     misses: list[str] = []
+    errors: list[str] = []
     for n, it in enumerate(items, 1):
         keep = last_keep_alive if n == len(items) else "2m"
         v = await judge.grade(it.turn, it.reply, criteria[it.criterion], keep)
+        if v.error is not None:
+            errors.append(f"{it.id}: {v.error}")
         if v.passed != it.expect:
             misses.append(it.id)
-    return Calibration(not misses, tuple(misses))
+    return Calibration(not misses, tuple(misses), tuple(errors))
