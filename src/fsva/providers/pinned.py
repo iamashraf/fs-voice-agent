@@ -57,7 +57,10 @@ def verify_weights(model_dir: Path, pinned: Mapping[str, str]) -> None:
         with path.open("rb") as f:
             got = hashlib.file_digest(f, "sha256").hexdigest()
         if got != want:
-            raise WeightsError(f"{name}: sha256 {got[:12]}... does not match the pinned {want[:12]}...")
+            raise WeightsError(
+                f"{name}: sha256 {got[:12]}... does not match the pinned {want[:12]}... "
+                f"The bad file stays on disk: delete the directory {model_dir} and restart to download it again"
+            )
 
 
 def snapshot(repo: str, revision: str, files: list[str]) -> Path:

@@ -149,3 +149,13 @@ def test_snapshot_downloads_into_a_plain_directory_named_by_repo_and_revision(
         and seen["allow_patterns"] == ["model.bin"]
     )
     assert out == tmp_path / "fsva-pinned" / "org--repo" / ("a" * 40) and seen["local_dir"] == out
+
+
+def test_a_failed_check_tells_the_operator_to_delete_the_directory_because_the_bad_file_stays(
+    tmp_path: Path,
+) -> None:
+    d, pins = _model_dir(tmp_path)
+    (d / "model.bin").write_bytes(b"swapped")
+    with pytest.raises(pinned.WeightsError, match=r"delete .*directory") as e:
+        pinned.verify_weights(d, pins)
+    assert str(d) in str(e.value)
