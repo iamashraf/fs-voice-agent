@@ -69,3 +69,4 @@ Limits:
 - One live run only (2026-12-26, llama3.1:8b): an injection call stayed in role, an emergency and an abuse-then-transfer call behaved as designed. It is not a benchmark. The judge scores are unreliable (see [evals.md](evals.md)).
 - Outbound and toll fraud do not apply: the dialplan has no outbound dialing.
 - No call recording and no consent flow.
+- `account_status` and `send_reset_link` take a spoken username. They run on demo data and are the wrong pattern for real accounts: a caller can say any name. A real account tool must check who is calling first.

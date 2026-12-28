@@ -14,3 +14,10 @@ What this prototype does not do or has not been tested on. The README lists the 
 - One sentence is synthesised at a time, the acknowledgement list is English only, and audio is 8 kHz mu-law.
 - The final goodbye cannot be interrupted, so a barge-in never cancels the hangup or transfer.
 - A reconnect inside the 9 s hold is tested against the simulator, not on a live call. The 16-minute FreeSWITCH hangup (`sched_hangup +960`) staying cancelled after a transfer is not tested on a live call. The 15-minute agent cap after a transfer is covered by unit tests.
+- The event socket server reads up to 16 MB from a client before it checks the password. Keep it on loopback.
+- The mod_earshot reconnect token travels over plain `ws://`. Use TLS before it leaves one host.
+- The dispatcher counts nothing for refused (401) requests, so a guessing attack leaves no metric.
+- CI runs on push to main only, and its eval gate uses the fake runner, so it does not test a real model.
+- The first start after the Whisper pin needs the network once, to download the pinned model again. A failed hash check says to delete that directory and restart.
+- Calls parked at the support extension count against `max-sessions` (50). On a LAN one peer can fill it. Add a per-source limit: a Kamailio front, or an ACL of known phones.
+- The abuse warning counts when the agent emits it, not when the caller hears it. A caller who talks over it still gets the transfer on the next insult.
