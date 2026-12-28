@@ -63,7 +63,10 @@ def verify_weights(model_dir: Path, pinned: Mapping[str, str]) -> None:
 def snapshot(repo: str, revision: str, files: list[str]) -> Path:
     from huggingface_hub import snapshot_download  # arrives with faster-whisper (the local extra)
 
-    return Path(snapshot_download(repo_id=repo, revision=revision, allow_patterns=files))
+    # local_dir gives plain files. The Hub cache layout is symlinks into blobs/, which verify_weights refuses.
+    hf_home = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface")
+    target = hf_home / "fsva-pinned" / repo.replace("/", "--") / revision
+    return Path(snapshot_download(repo_id=repo, revision=revision, allow_patterns=files, local_dir=target))
 
 
 def whisper_dir(model: str) -> str:

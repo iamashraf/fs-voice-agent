@@ -112,3 +112,40 @@ def test_a_model_name_with_no_pin_is_refused_not_downloaded_unchecked(
     with pytest.raises(pinned.WeightsError, match="no pin"):
         local._whisper("large-v3", "cpu", "int8", 1)
     assert loaded == []
+
+
+def test_the_hub_cache_layout_of_symlinks_is_refused_so_the_download_must_land_in_a_plain_directory(
+    tmp_path: Path,
+) -> None:
+    blobs, snap = tmp_path / "blobs", tmp_path / "snapshots" / ("a" * 40)
+    blobs.mkdir()
+    snap.mkdir(parents=True)
+    pins = {}
+    for name, body in {"model.bin": b"weights", "config.json": b"{}"}.items():
+        (blobs / name).write_bytes(body)
+        (snap / name).symlink_to(blobs / name)  # what snapshot_download leaves without local_dir
+        pins[name] = hashlib.sha256(body).hexdigest()
+    with pytest.raises(pinned.WeightsError, match="link"):
+        pinned.verify_weights(snap, pins)
+
+
+def test_snapshot_downloads_into_a_plain_directory_named_by_repo_and_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def snapshot_download(**kw: Any) -> str:
+        seen.update(kw)
+        return str(kw["local_dir"])
+
+    monkeypatch.setitem(
+        sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download)
+    )
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    out = pinned.snapshot("org/repo", "a" * 40, ["model.bin"])
+    assert (
+        seen["repo_id"] == "org/repo"
+        and seen["revision"] == "a" * 40
+        and seen["allow_patterns"] == ["model.bin"]
+    )
+    assert out == tmp_path / "fsva-pinned" / "org--repo" / ("a" * 40) and seen["local_dir"] == out
