@@ -27,7 +27,7 @@ def test_the_loader_finds_modules_and_ignores_comments() -> None:
 
 
 def test_no_cdr_module_is_loaded_in_any_config() -> None:
-    files = sorted(CONF.glob("*.xml"))
+    files = sorted(CONF.rglob("*.xml"))
     assert files, "no FreeSWITCH config found"
     loaded = [m for f in files for m in _loaded(f.read_text())]
     assert "mod_sofia" in loaded  # the scan really read the module list
