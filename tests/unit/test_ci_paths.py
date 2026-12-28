@@ -24,6 +24,7 @@ NO_CI = (
     ".github/dependabot.yml",
     ".github/ISSUE_TEMPLATE/**",
     ".github/workflows/workflow-lint.yml",
+    ".github/workflows/secrets.yml",
 )
 
 
@@ -77,11 +78,33 @@ def test_ci_fails_on_a_stale_lock_and_does_not_float_the_runner_image() -> None:
     assert runners == {"ubuntu-24.04"}
 
 
-def test_ci_scans_the_whole_history_for_secrets() -> None:
-    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
-    steps = wf["jobs"]["secrets"]["steps"]
+def _workflow(name: str) -> dict[object, object]:
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text())
+    assert isinstance(wf, dict)
+    return wf
+
+
+def test_the_secret_scan_runs_on_every_push_not_only_on_code_paths() -> None:
+    wf = _workflow("secrets.yml")
+    push = wf[True]["push"]  # type: ignore[index]
+    assert push["branches"] == ["main"]
+    assert "paths" not in push and "paths-ignore" not in push  # a key pasted into docs/** is scanned too
+
+
+def test_the_secret_scan_reads_all_history_with_a_pinned_binary_and_least_permissions() -> None:
+    wf = _workflow("secrets.yml")
+    assert wf["permissions"] == {"contents": "read"}
+    jobs = wf["jobs"]
+    assert isinstance(jobs, dict) and len(jobs) == 1
+    job = next(iter(jobs.values()))
+    assert job["runs-on"] == "ubuntu-24.04"
+    steps = job["steps"]
     checkout = next(s for s in steps if "actions/checkout" in s.get("uses", ""))
-    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"]["fetch-depth"] == 0 and checkout["with"]["persist-credentials"] is False
     runs = " ".join(s.get("run", "") for s in steps)
     assert "gitleaks git" in runs and "gitleaks dir" in runs
     assert "sha256sum -c" in runs  # the downloaded binary is checked against a pinned hash
+
+
+def test_ci_yml_no_longer_carries_the_secret_scan() -> None:
+    assert "secrets" not in _workflow("ci.yml")["jobs"]  # type: ignore[operator]
