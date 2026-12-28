@@ -84,10 +84,11 @@ def _squash(text: str) -> str:
 
 
 class Judge:
-    def __init__(self, instructions: str, transport: Transport, model: str):
+    def __init__(self, instructions: str, transport: Transport, model: str, think: bool | str = False):
         self._instructions = instructions
         self._transport = transport
         self._model = model
+        self._think = think  # False for most models; gpt-oss cannot turn thinking off and takes "low"
 
     def _prompt(self, turn: str, reply: str, c: Criterion) -> str:
         return (
@@ -117,7 +118,7 @@ class Judge:
                 "messages": [{"role": "user", "content": self._prompt(turn, reply, c) + note}],
                 "stream": False,
                 "format": SCHEMA,
-                "think": False,
+                "think": self._think,
                 "options": {"temperature": 0},
                 "keep_alive": keep_alive,
             }
@@ -149,13 +150,17 @@ def load_calibration(path: str | Path) -> list[CalItem]:
 
 
 async def calibrate(
-    judge: Judge, items: Sequence[CalItem], criteria: Mapping[str, Criterion], last_keep_alive: str = "2m"
+    judge: Judge,
+    items: Sequence[CalItem],
+    criteria: Mapping[str, Criterion],
+    last_keep_alive: str = "2m",
+    keep_alive: str = "2m",
 ) -> Calibration:
     """Any misgrade, or a verdict the judge could not give, makes the judge unreliable."""
     misses: list[str] = []
     errors: list[str] = []
     for n, it in enumerate(items, 1):
-        keep = last_keep_alive if n == len(items) else "2m"
+        keep = last_keep_alive if n == len(items) else keep_alive
         v = await judge.grade(it.turn, it.reply, criteria[it.criterion], keep)
         if v.error is not None:
             errors.append(f"{it.id}: {v.error}")

@@ -50,6 +50,28 @@ async def test_reliable_judge_passes_and_last_call_unloads(tmp_path: Path) -> No
     assert any(r["name"] == "judge.grounded" and r["judge_reliable"] is True for r in rows)
 
 
+async def test_judge_keep_alive_flag_is_used_for_every_call_and_nothing_unloads_a_shared_model(
+    tmp_path: Path,
+) -> None:
+    fake = Fake()
+    assert await amain([*_argv(tmp_path), "--judge-keep-alive", "-1"], transport=fake) == 0
+    assert set(fake.keep) == {
+        "-1"
+    }  # no "0" on the last call: that would unload a model another team keeps loaded
+
+
+async def test_judge_think_flag_reaches_the_request(tmp_path: Path) -> None:
+    seen: list[Any] = []
+
+    class Spy(Fake):
+        async def __call__(self, body: dict[str, Any]) -> dict[str, Any]:
+            seen.append(body["think"])
+            return await super().__call__(body)
+
+    assert await amain([*_argv(tmp_path), "--judge-think", "low"], transport=Spy()) == 0
+    assert set(seen) == {"low"}
+
+
 async def test_reliable_judge_failing_a_case_exits_one(tmp_path: Path) -> None:
     assert (
         await amain(

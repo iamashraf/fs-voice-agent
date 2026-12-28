@@ -73,6 +73,11 @@ def _args(argv: Sequence[str] | None) -> argparse.Namespace:
     p.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     p.add_argument("--no-judge", action="store_true")
     p.add_argument("--judge-model", default="qwen2.5:7b")
+    p.add_argument("--judge-think", choices=["off", "low", "medium", "high"], default="off")
+    p.add_argument(
+        "--judge-keep-alive",
+        help="keep_alive for every judge call, for example -1 for a model someone else keeps loaded",
+    )
     p.add_argument("--unload-agent", action="store_true", help="stop the agent model before judging")
     p.add_argument("--calibrate-only", action="store_true")
     p.add_argument("--out", default="evals/out/run.jsonl")
@@ -158,11 +163,14 @@ async def _judge_all(
     cases_path = Path(a.cases)
     criteria = {c.name: c for c in load_criteria(a.criteria or cases_path.with_name("criteria.toml"))}
     tr = transport or OllamaTransport(a.ollama_url)
-    judge = Judge(agent.instructions, tr, a.judge_model)
+    judge = Judge(
+        agent.instructions, tr, a.judge_model, think=False if a.judge_think == "off" else a.judge_think
+    )
     jobs = [] if a.calibrate_only else _jobs(cases, seen, criteria)
     t0 = time.perf_counter()  # phase 2
     items = load_calibration(a.calibration or cases_path.with_name("calibration.toml"))
-    cal: Calibration = await calibrate(judge, items, criteria, "2m" if jobs else "0")
+    keep = a.judge_keep_alive
+    cal: Calibration = await calibrate(judge, items, criteria, keep or ("2m" if jobs else "0"), keep or "2m")
     print(f"judge reliable={cal.reliable}" + (f" misses={','.join(cal.misses)}" if cal.misses else ""))
     for e in cal.errors:
         print(f"judge error {e}")
@@ -170,7 +178,7 @@ async def _judge_all(
     t0 = time.perf_counter()  # phase 3
     scores: list[Score] = []
     for n, (case, turn, reply, c) in enumerate(jobs, 1):
-        v = await judge.grade(turn, reply, c, "0" if n == len(jobs) else "2m")
+        v = await judge.grade(turn, reply, c, a.judge_keep_alive or ("0" if n == len(jobs) else "2m"))
         scores.append(to_score(case.id, v, c, None))
     _phase("3 judging", t0)
     if isinstance(tr, OllamaTransport):

@@ -43,6 +43,12 @@ async def test_valid_verdict_and_request_shape() -> None:
     )
 
 
+async def test_think_level_can_be_set_for_a_model_that_cannot_turn_thinking_off() -> None:
+    fake = Fake(answer("NONE"))
+    await Judge(agent.instructions, fake, "m", think="low").grade("q", "a", Q)
+    assert fake.bodies[0]["think"] == "low"
+
+
 async def test_evidence_none_is_valid() -> None:
     v = await Judge(agent.instructions, Fake(answer("NONE", False)), "m").grade("q", "a", Q)
     assert v.passed is False and v.error is None

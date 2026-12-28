@@ -45,6 +45,12 @@ Every hop logs the same call. Kamailio logs the SIP Call-ID, FreeSWITCH logs the
 
 ![The call as a Langfuse trace: the trace list, the span tree, one turn's timings and the Kamailio span](docs/trace-langfuse.gif)
 
+### Check the agent with a judge model
+
+![A live safety run: the judge passes calibration, then flags replies the rule checks miss](docs/judge.gif)
+
+Rule checks score each reply for facts, tools and safety. A second model, the judge, grades what rules cannot: style and whether the agent refused. The judge must first pass a calibration set of 16 replies with known verdicts. `qwen2.5:7b` failed it, so its scores were not counted. `gpt-oss:20b` passed, and it flagged three over-long replies that no rule covers. Details and the command: [docs/evals.md](docs/evals.md#second-live-run-a-judge-that-passes-calibration-2026-12-28).
+
 ## Quick start
 
 Needs [uv](https://docs.astral.sh/uv/) and podman or docker with compose. No API keys, no models.
@@ -160,10 +166,7 @@ Conditions: Apple M5 Pro Mac, CPU only, podman VM with 8 CPUs and 20 GiB. Whispe
 - Caller speech is wrapped in `<untrusted>` tags. `end_call` and `transfer_to_person` need a matching caller phrase (`when=`). `account_status` needs a username the caller said (`spoken=`).
 - Reason codes in the logs say why a tool was blocked or a call ended. Transcripts are off by default and redacted when on.
 - Eval cases score facts, tools and safety with rule checks and a `qwen2.5:7b` judge that must quote the instructions.
-- `make eval-offline` runs in `make verify` and tests the framework only. `make eval` and `make eval-safety` need Ollama. `make eval-safety` has run once: the rule checks passed, but the `qwen2.5:7b` judge failed its calibration set, so its scores are not counted ([details](docs/evals.md#first-live-run-2026-12-27)). `make eval` has not run live.
-
-![A live safety run: the judge fails calibration, the rule checks pass](docs/judge.gif)
-- Details: [docs/safety.md](docs/safety.md), [docs/evals.md](docs/evals.md).
+- `make eval-offline` runs in `make verify` and tests the framework only. `make eval` and `make eval-safety` need Ollama. `make eval-safety` ran twice. The default `qwen2.5:7b` judge failed its calibration set, so its scores were not counted. `gpt-oss:20b` passed it, and then flagged replies the rule checks miss ([details](docs/evals.md#second-live-run-a-judge-that-passes-calibration-2026-12-28)). `make eval` has not run live.- Details: [docs/safety.md](docs/safety.md), [docs/evals.md](docs/evals.md).
 
 ## Future work
 
