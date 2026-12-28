@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from aiohttp import web
 
 from fsva.dispatcher import main as dispatcher_main
+
+
+@pytest.fixture(autouse=True)
+def _roster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = {"worker_id": "w", "key_sha256": "0" * 64, "address": "ws://w/e", "agents": [], "max_capacity": 1}
+    (tmp_path / "roster.json").write_text(json.dumps({"workers": [entry]}))
+    monkeypatch.setenv("FSVA_WORKER_ROSTER", str(tmp_path / "roster.json"))
 
 
 def test_dispatcher_binds_127_0_0_1_by_default(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,6 +19,7 @@ from fsva.clock import Clock, RealClock
 from fsva.dispatcher.auth import KEY_HEADER as KEY_HEADER  # re-export: old import path
 from fsva.dispatcher.auth import same_secret
 from fsva.dispatcher.registry import MAX_WORKER_CAPACITY, Registry, Reservation, WorkerInfo
+from fsva.dispatcher.roster import Roster
 from fsva.metrics.events import DispatcherMetrics
 from fsva.metrics.log import LOGGER, log_event
 from fsva.reasons import Reason, log_reason
@@ -37,9 +38,10 @@ WS_HEARTBEAT_S = 5.0  # a worker sends every 2 s; the server pings too so a half
 
 
 class Dispatcher:
-    def __init__(
+    def __init__(  # noqa: PLR0913  timing and injection knobs with defaults
         self,
         key: str,
+        roster: Roster,
         clock: Clock | None = None,
         reserve_timeout_s: float = RESERVE_TIMEOUT_S,
         reservation_ttl_s: float = 5.0,
@@ -47,7 +49,8 @@ class Dispatcher:
     ):
         if not key:
             raise ValueError("dispatcher key is required")
-        self._key = key
+        self._key = key  # the FreeSWITCH key: it opens /v1/calls and nothing else
+        self._roster = roster  # worker keys: they open /v1/workers and nothing else
         self.registry = Registry(clock or RealClock(), heartbeat_timeout_s, reservation_ttl_s)
         self.metrics = DispatcherMetrics()
         self.registry.on_expired = lambda n: self.metrics.expired.inc(n)
@@ -73,6 +76,12 @@ class Dispatcher:
 
     def _authorized(self, request: web.Request) -> bool:
         return same_secret(request.headers.get(KEY_HEADER, ""), self._key)
+
+    def _worker_authorized(self, request: web.Request) -> bool:
+        ok = self._roster.match(request.headers.get(KEY_HEADER, "")) is not None
+        if not ok:
+            self.metrics.worker_auth_refused.inc()  # no label: a client chooses nothing that is counted
+        return ok
 
     async def _metrics(self, request: web.Request) -> web.Response:
         self.registry.expire()  # expiry is lazy; count it now
@@ -155,7 +164,7 @@ class Dispatcher:
             self._pending.pop((id(ws), req_id), None)
 
     async def _workers_ws(self, request: web.Request) -> web.StreamResponse:
-        if not self._authorized(request):
+        if not self._worker_authorized(request):
             return web.Response(status=401, text="denied")
         ws = web.WebSocketResponse(heartbeat=WS_HEARTBEAT_S)
         await ws.prepare(request)

@@ -19,7 +19,7 @@ from fsva.providers.fakes import FakeTts
 from fsva.replies.base import ReplyRequest
 from fsva.session.events import _Failed
 from fsva.session.speaker import ReplyProducer
-from fsva.testing import make_rig
+from fsva.testing import TEST_WORKER_KEY, make_rig, open_roster
 from fsva.transport.base import CallInfo
 from fsva.transport.earshot import EarshotCall
 from fsva.transport.earshot_commands import CommandChannel
@@ -89,10 +89,10 @@ async def test_dispatcher_bad_control_message_logs_the_type_only(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caplog.set_level("INFO")
-    d = Dispatcher("secret")
+    d = Dispatcher("secret", open_roster())
     monkeypatch.setattr(d, "_register", lambda *a, **k: (_ for _ in ()).throw(ValueError(CANARY)))
     async with TestClient(TestServer(d.app())) as c:
-        ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: "secret"})
+        ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: TEST_WORKER_KEY})
         await ws.send_str(json.dumps({"type": "register", "worker_id": "w"}))
         await ws.receive()
     assert CANARY not in caplog.text

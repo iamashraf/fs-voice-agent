@@ -5,6 +5,7 @@ models/
 *.wav
 logs/
 .env
+roster.json
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/

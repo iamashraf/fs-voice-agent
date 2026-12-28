@@ -1,21 +1,42 @@
 #!/bin/sh
-# Create .env from .env.example and fill each blank secret with a random value.
-# Safe to re-run: an existing .env is left alone.
+# Create .env from .env.example and fill each blank secret with a random value, then write roster.json.
+# Safe to re-run: an existing .env keeps every line it has; only a missing worker key is added.
+# roster.json lists every worker service with the sha256 of its key (never the key). Only this script writes it.
 set -eu
 cd "$(dirname "$0")/.."
-if [ -f .env ]; then
-  echo ".env exists, leaving it alone"
-  exit 0
-fi
 rand() { od -An -tx1 -N24 /dev/urandom | tr -d ' \n'; }
+sha() { if command -v sha256sum >/dev/null 2>&1; then printf %s "$1" | sha256sum; else printf %s "$1" | shasum -a 256; fi | cut -d' ' -f1; }
 umask 077
 tmp=$(mktemp .env.XXXXXX)  # same dir, so mv is an atomic rename: a crash never leaves a partial .env
-trap 'rm -f "$tmp"' EXIT
-while IFS= read -r line; do
-  case "$line" in
-    FSVA_ESL_PASSWORD=|FSVA_ESL_KEY=|FSVA_DISPATCHER_KEY=|FSVA_WORKER_TOKEN=) printf '%s%s\n' "$line" "$(rand)" >> "$tmp" ;;
-    *) printf '%s\n' "$line" >> "$tmp" ;;
-  esac
-done < .env.example
-mv "$tmp" .env
-echo "wrote .env (mode 600) with fresh secrets"
+rtmp=$(mktemp roster.XXXXXX)
+trap 'rm -f "$tmp" "$rtmp"' EXIT
+if [ -f .env ]; then
+  cp .env "$tmp"
+  for name in FSVA_WORKER_KEY_FAKE FSVA_WORKER_KEY_REAL; do
+    grep -q "^$name=." "$tmp" && continue
+    grep -v "^$name=\$" "$tmp" > "$tmp.n" && mv "$tmp.n" "$tmp"  # drop a blank line, then add a key
+    printf '%s=%s\n' "$name" "$(rand)" >> "$tmp"
+  done
+  cmp -s .env "$tmp" && echo ".env exists, leaving it alone" || { mv "$tmp" .env; echo "added worker keys to .env"; }
+else
+  while IFS= read -r line; do
+    case "$line" in
+      FSVA_ESL_PASSWORD=|FSVA_ESL_KEY=|FSVA_DISPATCHER_KEY=|FSVA_WORKER_TOKEN=|FSVA_WORKER_KEY_FAKE=|FSVA_WORKER_KEY_REAL=)
+        printf '%s%s\n' "$line" "$(rand)" >> "$tmp" ;;
+      *) printf '%s\n' "$line" >> "$tmp" ;;
+    esac
+  done < .env.example
+  mv "$tmp" .env
+  echo "wrote .env (mode 600) with fresh secrets"
+fi
+value() { sed -n "s/^$1=//p" .env | head -n 1; }
+fake=$(value FSVA_WORKER_KEY_FAKE)
+real=$(value FSVA_WORKER_KEY_REAL)
+for k in "$fake" "$real"; do
+  [ "${#k}" -ge 32 ] || { echo "worker keys in .env must be at least 32 characters" >&2; exit 1; }
+done
+printf '{"workers":[\n{"worker_id":"worker","key_sha256":"%s","address":"ws://worker:8765/earshot","agents":["support"],"max_capacity":64},\n{"worker_id":"worker-real","key_sha256":"%s","address":"ws://worker:8765/earshot","agents":["support"],"max_capacity":64}\n]}\n' \
+  "$(sha "$fake")" "$(sha "$real")" > "$rtmp"
+chmod 644 "$rtmp"  # hashes only; the dispatcher container reads it
+mv "$rtmp" roster.json
+echo "wrote roster.json (hashes only)"

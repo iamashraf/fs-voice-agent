@@ -24,6 +24,7 @@ from aiohttp import web
 from fsva.dispatcher.server import Dispatcher
 from fsva.metrics.log import setup_logging
 from fsva.session.session import SessionSettings
+from fsva.testing import TEST_WORKER_KEY, open_roster
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers
 from fsva.worker.worker import Worker, WorkerConfig
@@ -154,7 +155,7 @@ async def test_dispatcher_mode_places_the_call_through_lua_and_mod_curl() -> Non
     """Ext 5000: fsva_place.lua POSTs /v1/calls via mod_curl, gets a token, starts the stream."""
     setup_logging(os.environ.get("FSVA_LOG_FILE"))
     key = os.environ["FSVA_DISPATCHER_KEY"]
-    d = Dispatcher(key)
+    d = Dispatcher(key, open_roster())
     d_runner = web.AppRunner(d.app())
     await d_runner.setup()
     await web.TCPSite(d_runner, "127.0.0.1", 8780).start()
@@ -162,7 +163,7 @@ async def test_dispatcher_mode_places_the_call_through_lua_and_mod_curl() -> Non
     w_runner = web.AppRunner(w.app())
     await w_runner.setup()
     await web.TCPSite(w_runner, "127.0.0.1", 8765).start()
-    ctl = ControlClient(w, "http://127.0.0.1:8780/v1/workers", key)
+    ctl = ControlClient(w, "http://127.0.0.1:8780/v1/workers", TEST_WORKER_KEY)
     control = asyncio.create_task(ctl.run())
     try:
         await asyncio.wait_for(ctl.registered.wait(), 5)

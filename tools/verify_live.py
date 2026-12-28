@@ -299,12 +299,22 @@ SCENARIOS = [
 ]
 
 
+LEAK_NAMES = (
+    "FSVA_ESL_PASSWORD",
+    "FSVA_ESL_KEY",
+    "FSVA_DISPATCHER_KEY",
+    "FSVA_WORKER_TOKEN",
+    "FSVA_WORKER_KEY_FAKE",
+    "FSVA_WORKER_KEY_REAL",
+)
+
+
 def env_secrets() -> list[str]:
     """Values of the secrets in .env: none of them may show up in a service log."""
     out = []
     for line in (Path(ROOT) / ".env").read_text().splitlines():
         k, _, v = line.partition("=")
-        if k in ("FSVA_ESL_PASSWORD", "FSVA_ESL_KEY", "FSVA_DISPATCHER_KEY", "FSVA_WORKER_TOKEN") and v:
+        if k in LEAK_NAMES and v:
             out.append(v)
     return [*out, WRONG_KEY]
 

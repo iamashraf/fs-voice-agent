@@ -13,6 +13,7 @@ from fsva.clock import FakeClock
 from fsva.dispatcher.auth import KEY_HEADER, same_secret
 from fsva.dispatcher.server import Dispatcher
 from fsva.session.session import Session
+from fsva.testing import open_roster
 from fsva.transport.base import EndReason
 from fsva.transport.earshot import EarshotCall
 from fsva.worker import main as worker_main
@@ -52,7 +53,7 @@ BAD_BYTES = [b"caf\xc3\xa9", b"bad\xffkey", b"\x80"]  # valid UTF-8 non-ASCII, t
 
 @pytest.mark.parametrize("bad", BAD_BYTES)
 async def test_dispatcher_endpoints_answer_401_for_a_bad_key(bad: bytes) -> None:
-    server = TestServer(Dispatcher("secret").app())
+    server = TestServer(Dispatcher("secret", open_roster()).app())
     await server.start_server()
     try:
         for line in ("POST /v1/calls HTTP/1.1", "GET /v1/workers HTTP/1.1"):

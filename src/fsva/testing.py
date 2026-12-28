@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ import numpy as np
 
 from fsva.agents.definition import Agent
 from fsva.clock import FakeClock, settle
+from fsva.dispatcher.roster import Roster, RosterEntry
 from fsva.providers.fakes import FakeLlm, FakeStt, FakeTts, Script, code_amplitude
 from fsva.replies.plain import PlainReplyEngine
 from fsva.session.session import Session, SessionSettings, State
@@ -23,6 +25,20 @@ from fsva.transport.fake import FakeCallAudio, FakeCallControl
 from fsva.turn.endpoint import RuleEndOfTurn
 from fsva.turn.vad import EnergyVad
 from fsva.worker.factory import make_engine
+
+TEST_WORKER_KEY = "test-worker-key-" + "w" * 24
+
+
+def open_roster(*worker_ids: str) -> Roster:
+    """A roster in which TEST_WORKER_KEY belongs to the first id (default "w"). For tests only."""
+    ids = worker_ids or ("w",)
+    first = RosterEntry(
+        ids[0], hashlib.sha256(TEST_WORKER_KEY.encode()).hexdigest(), "ws://w/e", ("support",), 256
+    )
+    rest = [
+        RosterEntry(i, hashlib.sha256(i.encode()).hexdigest(), "ws://w/e", ("support",), 256) for i in ids[1:]
+    ]
+    return Roster([first, *rest])
 
 
 def logged_reasons(caplog: Any) -> list[dict[str, Any]]:

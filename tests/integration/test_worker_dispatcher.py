@@ -15,7 +15,7 @@ from earshot_client import EarshotClient
 from fsva.clock import RealClock
 from fsva.dispatcher.server import KEY_HEADER, Dispatcher
 from fsva.replies.base import Message
-from fsva.testing import logged_reasons
+from fsva.testing import TEST_WORKER_KEY, logged_reasons, open_roster
 from fsva.transport.earshot import EarshotCall
 from fsva.worker.control import ControlClient
 from fsva.worker.factory import fake_providers
@@ -109,7 +109,7 @@ async def test_reconnect_within_hold_keeps_session(worker_server: tuple[Worker, 
 
 @pytest.fixture
 async def dispatcher_server() -> AsyncIterator[tuple[Dispatcher, TestServer]]:
-    d = Dispatcher(KEY, reservation_ttl_s=0.4)
+    d = Dispatcher(KEY, open_roster(), reservation_ttl_s=0.4)
     server = TestServer(d.app())
     await server.start_server()
     yield d, server
@@ -128,7 +128,9 @@ async def _worker_with_control(
         ),
         fake_providers(RealClock()),
     )
-    ctl = ControlClient(w, str(d_server.make_url("/v1/workers")), KEY, heartbeat_s=0.1, retry_s=0.1)
+    ctl = ControlClient(
+        w, str(d_server.make_url("/v1/workers")), TEST_WORKER_KEY, heartbeat_s=0.1, retry_s=0.1
+    )
     task = asyncio.create_task(ctl.run())
     await asyncio.wait_for(ctl.registered.wait(), 2)
     return w, ctl, task
@@ -184,7 +186,7 @@ async def test_s15_first_worker_silent_second_takes_call(
     _, _, task_b = await _worker_with_control(server, "w-b", capacity=2)
     async with (
         aiohttp.ClientSession() as http,
-        http.ws_connect(server.make_url("/v1/workers"), headers={KEY_HEADER: KEY}) as silent,
+        http.ws_connect(server.make_url("/v1/workers"), headers={KEY_HEADER: TEST_WORKER_KEY}) as silent,
     ):
         await silent.send_str(
             json.dumps(
@@ -228,7 +230,7 @@ async def test_text_format_for_lua(dispatcher_server: tuple[Dispatcher, TestServ
 
 
 async def test_draining_worker_gets_no_calls_and_transfers_leftovers() -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     dserver = TestServer(d.app())
     await dserver.start_server()
     w = Worker(
@@ -236,7 +238,9 @@ async def test_draining_worker_gets_no_calls_and_transfers_leftovers() -> None:
     )
     wserver = TestServer(w.app())
     await wserver.start_server()
-    ctl = ControlClient(w, str(dserver.make_url("/v1/workers")), KEY, heartbeat_s=0.1, retry_s=0.1)
+    ctl = ControlClient(
+        w, str(dserver.make_url("/v1/workers")), TEST_WORKER_KEY, heartbeat_s=0.1, retry_s=0.1
+    )
     task = asyncio.create_task(ctl.run())
     await asyncio.wait_for(ctl.registered.wait(), 2)
     c = EarshotClient(str(wserver.make_url("/earshot")), "call-d", "tok")
@@ -253,20 +257,22 @@ async def test_draining_worker_gets_no_calls_and_transfers_leftovers() -> None:
 
 
 async def test_dispatcher_restart_workers_reregister_with_calls() -> None:
-    d1 = Dispatcher(KEY)
+    d1 = Dispatcher(KEY, open_roster())
     s1 = TestServer(d1.app())
     await s1.start_server()
     port = s1.port
     w = Worker(WorkerConfig(worker_id="w1", static_token="tok", capacity=3), fake_providers(RealClock()))
     wserver = TestServer(w.app())
     await wserver.start_server()
-    ctl = ControlClient(w, f"http://127.0.0.1:{port}/v1/workers", KEY, heartbeat_s=0.1, retry_s=0.1)
+    ctl = ControlClient(
+        w, f"http://127.0.0.1:{port}/v1/workers", TEST_WORKER_KEY, heartbeat_s=0.1, retry_s=0.1
+    )
     task = asyncio.create_task(ctl.run())
     await asyncio.wait_for(ctl.registered.wait(), 2)
     c = EarshotClient(str(wserver.make_url("/earshot")), "call-keep", "tok")
     assert await c.connect()
     await s1.close()  # dispatcher dies; the running call is not affected
-    d2 = Dispatcher(KEY)
+    d2 = Dispatcher(KEY, open_roster())
     s2 = TestServer(d2.app(), port=port)
     await s2.start_server()
     await _wait(lambda: "w1" in d2.registry.workers)

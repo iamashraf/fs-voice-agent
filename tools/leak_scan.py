@@ -24,7 +24,14 @@ from types import ModuleType
 
 from fsva.leakscan import Blind, scan
 
-SECRET_NAMES = ("FSVA_DISPATCHER_KEY", "FSVA_ESL_KEY", "FSVA_ESL_PASSWORD", "FSVA_WORKER_TOKEN")
+SECRET_NAMES = (
+    "FSVA_DISPATCHER_KEY",
+    "FSVA_ESL_KEY",
+    "FSVA_ESL_PASSWORD",
+    "FSVA_WORKER_TOKEN",
+    "FSVA_WORKER_KEY_FAKE",
+    "FSVA_WORKER_KEY_REAL",
+)
 SERVICES = ("freeswitch", "dispatcher", "worker", "kamailio")
 # Runs in the freeswitch container (perl is there, python is not). Relays the raw Event Socket stream to stdout and
 # plants the canary once: an API argument that sets a channel variable. Exits when stdin closes.

@@ -7,7 +7,7 @@ Expect a first reply within 7 days.
 ## In scope
 
 - Bypass of the prompt or tool guards (`when=`, `spoken=`) that lets a caller trigger a tool they should not.
-- Authentication or secret handling in the dispatcher and the worker control socket (`X-Fsva-Key`, worker tokens).
+- Authentication or secret handling in the dispatcher and the worker control socket (`X-Fsva-Key`: the FreeSWITCH key opens placement, one key per worker opens the control socket, worker tokens).
 - FreeSWITCH configuration in this repo (`freeswitch/`) that exposes calls, media or the console.
 - Injection through caller audio or DTMF that changes server behavior.
 

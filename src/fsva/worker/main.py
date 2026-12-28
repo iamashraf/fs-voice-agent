@@ -12,6 +12,7 @@ import logging
 import os
 import signal
 import socket
+from collections.abc import Mapping
 from dataclasses import replace
 
 from aiohttp import web
@@ -26,6 +27,18 @@ from fsva.worker.control import ControlClient
 from fsva.worker.factory import local_providers, scripted_providers
 from fsva.worker.transports import default_public_url, select_transport
 from fsva.worker.worker import Worker, WorkerConfig
+
+MIN_KEY_CHARS = 32
+
+
+def worker_key(env: Mapping[str, str]) -> str:
+    """This worker's own key for the dispatcher. It never falls back to the FreeSWITCH key."""
+    key = env.get("FSVA_WORKER_KEY", "")
+    if len(key) < MIN_KEY_CHARS:
+        raise SystemExit(
+            f"FSVA_WORKER_KEY: need this worker's own key of at least {MIN_KEY_CHARS} characters (scripts/init_env.sh)"
+        )
+    return key
 
 
 def _agents(env: dict[str, str]) -> tuple[str, ...]:
@@ -73,7 +86,7 @@ async def _serve(env: dict[str, str]) -> None:
     dispatcher = env.get("FSVA_DISPATCHER_URL", "")
     token = env.get("FSVA_WORKER_TOKEN") or None
     if not dispatcher and not token:
-        raise SystemExit("set FSVA_DISPATCHER_URL (+FSVA_DISPATCHER_KEY) or FSVA_WORKER_TOKEN")
+        raise SystemExit("set FSVA_DISPATCHER_URL (+FSVA_WORKER_KEY) or FSVA_WORKER_TOKEN")
     config = _config(env, None if dispatcher else token)
     fake = env.get("FSVA_PROVIDERS") == "fake"
     if fake:
@@ -99,9 +112,7 @@ async def _serve(env: dict[str, str]) -> None:
     )
     control = None
     if dispatcher:
-        control = asyncio.create_task(
-            ControlClient(worker, dispatcher, env.get("FSVA_DISPATCHER_KEY", "")).run()
-        )
+        control = asyncio.create_task(ControlClient(worker, dispatcher, worker_key(env)).run())
     stop = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
     asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop.set)

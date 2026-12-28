@@ -83,7 +83,10 @@ services:
       FSVA_ESL_PORT: ${FSVA_ESL_PORT:-8022}  # ext 5002: FreeSWITCH connects here. Not published to the host.
       FSVA_ESL_BIND: 0.0.0.0  # inside the compose network only
       FSVA_ESL_KEY: ${FSVA_ESL_KEY:?run scripts/init_env.sh first}  # the listener refuses to start without it
-      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
+      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}  # FreeSWITCH only: it opens /v1/calls
+      FSVA_WORKER_ROSTER: /run/fsva/roster.json  # worker keys as hashes: they open /v1/workers
+    volumes:
+      - ./roster.json:/run/fsva/roster.json:ro  # written by scripts/init_env.sh; a missing file stops the dispatcher
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8780/healthz', timeout=2)"]
       interval: 5s
@@ -104,7 +107,8 @@ services:
       FSVA_WORKER_HOST: 0.0.0.0
       FSVA_PUBLIC_URL: ws://worker:8765/earshot  # unset: ws://${FSVA_PUBLIC_HOST:-host.containers.internal}:${FSVA_PUBLIC_PORT:-8765}/earshot
       FSVA_DISPATCHER_URL: ws://dispatcher:8780/v1/workers
-      FSVA_DISPATCHER_KEY: ${FSVA_DISPATCHER_KEY:?run scripts/init_env.sh first}
+      FSVA_WORKER_ID: worker
+      FSVA_WORKER_KEY: ${FSVA_WORKER_KEY_FAKE:?run scripts/init_env.sh first}
       FSVA_LOG_TRANSCRIPTS: ${FSVA_LOG_TRANSCRIPTS:-0}
       FSVA_COMMIT_AFTER_MS: ${FSVA_COMMIT_AFTER_MS:-600}
       FSVA_CAPACITY: ${FSVA_CAPACITY:-8}  # verify-live sets 0 to make every call find the worker full
@@ -133,6 +137,8 @@ services:
     stop_grace_period: 75s
     environment:
       <<: *worker-env
+      FSVA_WORKER_ID: worker-real
+      FSVA_WORKER_KEY: ${FSVA_WORKER_KEY_REAL:?run scripts/init_env.sh first}
       FSVA_OLLAMA_URL: ${FSVA_OLLAMA_URL:-http://host.containers.internal:11434}
       FSVA_OLLAMA_MODEL: ${FSVA_OLLAMA_MODEL:-llama3.1:8b}
       FSVA_WHISPER_MODEL: ${FSVA_WHISPER_MODEL:-base.en}

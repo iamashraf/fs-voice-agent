@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from aiohttp import web
 
+from fsva.dispatcher.roster import Roster, RosterError
 from fsva.dispatcher.server import Dispatcher
 from fsva.metrics.log import setup_logging
 from fsva.placement.serve import attach
@@ -25,6 +26,14 @@ def esl_settings(env: Mapping[str, str]) -> tuple[str, int, str] | None:
     return env.get("FSVA_ESL_BIND", "127.0.0.1"), int(port), key
 
 
+def load_roster(env: Mapping[str, str]) -> Roster:
+    """The worker roster from FSVA_WORKER_ROSTER. No roster, no start: there is no shared-key mode."""
+    try:
+        return Roster.from_file(env.get("FSVA_WORKER_ROSTER", "") or "/nonexistent")
+    except RosterError as e:
+        raise SystemExit(str(e)) from e
+
+
 def main() -> None:
     setup_logging(os.environ.get("FSVA_LOG_FILE"))
     key = os.environ.get("FSVA_DISPATCHER_KEY", "")
@@ -32,7 +41,7 @@ def main() -> None:
         raise SystemExit("set FSVA_DISPATCHER_KEY")
     host = os.environ.get("FSVA_DISPATCHER_HOST", "127.0.0.1")
     port = int(os.environ.get("FSVA_DISPATCHER_PORT", "8780"))
-    d = Dispatcher(key)
+    d = Dispatcher(key, load_roster(os.environ))
     app = d.app()
     esl = esl_settings(os.environ)
     if esl:

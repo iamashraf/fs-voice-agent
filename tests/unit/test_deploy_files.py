@@ -1,5 +1,7 @@
 """The compose file and env script keep the promises in the README: loopback ports, no committed secrets."""
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -222,3 +224,74 @@ def test_esl_key_goes_to_the_dispatcher_and_freeswitch_only_and_is_not_the_fs_cl
 
 def test_worker_capacity_can_be_set_from_the_environment_so_verify_live_can_make_it_busy() -> None:
     assert "FSVA_CAPACITY: ${FSVA_CAPACITY:-8}" in _service("worker")
+
+
+def _init_env(tmp_path: Path, env_text: str | None = None) -> subprocess.CompletedProcess[bytes]:
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "scripts" / "init_env.sh", tmp_path / "scripts")
+    shutil.copy(ROOT / ".env.example", tmp_path)
+    if env_text is not None:
+        (tmp_path / ".env").write_text(env_text)
+    return subprocess.run(["sh", "scripts/init_env.sh"], cwd=tmp_path, capture_output=True)
+
+
+def _env(tmp_path: Path) -> dict[str, str]:
+    lines = (tmp_path / ".env").read_text().splitlines()
+    return dict(ln.split("=", 1) for ln in lines if "=" in ln and not ln.startswith("#"))
+
+
+def test_init_env_gives_each_worker_service_its_own_key_and_writes_only_hashes_to_the_roster(
+    tmp_path: Path,
+) -> None:
+    assert _init_env(tmp_path).returncode == 0
+    env = _env(tmp_path)
+    keys = {"worker": env["FSVA_WORKER_KEY_FAKE"], "worker-real": env["FSVA_WORKER_KEY_REAL"]}
+    assert all(re.fullmatch(r"[0-9a-f]{48}", k) for k in keys.values())
+    assert len({*keys.values(), env["FSVA_DISPATCHER_KEY"]}) == 3
+    text = (tmp_path / "roster.json").read_text()
+    roster = json.loads(text)["workers"]
+    assert {w["worker_id"] for w in roster} == set(keys)  # every worker service, whatever the profile
+    for w in roster:
+        assert w["key_sha256"] == hashlib.sha256(keys[w["worker_id"]].encode()).hexdigest()
+        assert w["address"] == "ws://worker:8765/earshot"
+    assert not any(k in text for k in [*keys.values(), env["FSVA_DISPATCHER_KEY"]])
+
+
+def test_init_env_adds_worker_keys_to_an_older_env_and_touches_nothing_else(tmp_path: Path) -> None:
+    old = (
+        "FSVA_ESL_PASSWORD=aaa\nFSVA_ESL_KEY=bbb\nFSVA_DISPATCHER_KEY="
+        + "c" * 48
+        + "\nFSVA_BIND_IP=10.1.2.3\n"
+    )
+    assert _init_env(tmp_path, old).returncode == 0
+    new = (tmp_path / ".env").read_text()
+    assert new.startswith(old)  # nothing existing is rewritten
+    env = _env(tmp_path)
+    assert re.fullmatch(r"[0-9a-f]{48}", env["FSVA_WORKER_KEY_FAKE"])
+    assert re.fullmatch(r"[0-9a-f]{48}", env["FSVA_WORKER_KEY_REAL"])
+    assert (tmp_path / "roster.json").is_file()
+    again = _init_env(tmp_path)
+    assert again.returncode == 0 and (tmp_path / ".env").read_text() == new
+
+
+def test_init_env_refuses_a_worker_key_under_32_characters_and_writes_no_roster(tmp_path: Path) -> None:
+    p = _init_env(tmp_path, "FSVA_WORKER_KEY_FAKE=short\nFSVA_WORKER_KEY_REAL=" + "d" * 48 + "\n")
+    assert p.returncode != 0 and b"32" in p.stderr + p.stdout
+    assert not (tmp_path / "roster.json").exists()
+
+
+def test_compose_gives_workers_their_own_key_and_id_and_the_dispatcher_only_the_roster() -> None:
+    disp, fake, real = _service("dispatcher"), _service("worker"), _service("worker-real")
+    assert "FSVA_WORKER_ROSTER: /run/fsva/roster.json" in disp
+    assert "./roster.json:/run/fsva/roster.json:ro" in disp
+    assert "FSVA_WORKER_KEY" not in disp  # it holds hashes, never a worker key
+    assert "FSVA_WORKER_KEY: ${FSVA_WORKER_KEY_FAKE:?" in fake and "FSVA_WORKER_ID: worker\n" in fake
+    assert "FSVA_WORKER_KEY: ${FSVA_WORKER_KEY_REAL:?" in real and "FSVA_WORKER_ID: worker-real\n" in real
+    for svc in (fake, real):
+        assert "FSVA_DISPATCHER_KEY" not in svc  # the FreeSWITCH key is not a worker credential
+    for name in ("freeswitch", "kamailio", "caller", "models-init"):
+        assert "FSVA_WORKER_KEY" not in _service(name), name
+    assert "roster.json" in (ROOT / ".gitignore").read_text().split()
+    env_example = (ROOT / ".env.example").read_text()
+    assert re.search(r"^FSVA_WORKER_KEY_FAKE=$", env_example, re.M)
+    assert re.search(r"^FSVA_WORKER_KEY_REAL=$", env_example, re.M)

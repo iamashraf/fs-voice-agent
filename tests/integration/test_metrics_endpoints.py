@@ -16,6 +16,7 @@ from test_worker_dispatcher import KEY, _post, _wait, _worker_with_control
 from fsva.clock import RealClock
 from fsva.dispatcher.server import Dispatcher
 from fsva.providers.fakes import DEMO_CALLER_LINES, RuleLlm
+from fsva.testing import open_roster
 from fsva.worker.factory import scripted_providers
 from fsva.worker.worker import Worker, WorkerConfig
 
@@ -71,7 +72,7 @@ async def test_worker_metrics_after_a_call_have_no_ids_or_transcript_text(
 
 
 async def test_dispatcher_metrics_count_placements_workers_and_expiry() -> None:
-    d = Dispatcher(KEY, reservation_ttl_s=0.2)
+    d = Dispatcher(KEY, open_roster(), reservation_ttl_s=0.2)
     server = TestServer(d.app())
     await server.start_server()
     try:
@@ -93,7 +94,7 @@ async def test_dispatcher_metrics_count_placements_workers_and_expiry() -> None:
 
 
 async def test_dispatcher_counts_a_refusal_then_a_retry() -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     server = TestServer(d.app())
     await server.start_server()
     try:

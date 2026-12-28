@@ -38,6 +38,11 @@ class DispatcherMetrics:
         self.retries = Counter(
             "fsva_dispatcher_retries_total", "Placements that tried a second worker.", registry=r
         )
+        self.worker_auth_refused = Counter(
+            "fsva_dispatcher_worker_auth_refused_total",
+            "Worker control sockets refused for a bad key.",
+            registry=r,
+        )
 
 
 class WorkerMetrics(logging.Handler):

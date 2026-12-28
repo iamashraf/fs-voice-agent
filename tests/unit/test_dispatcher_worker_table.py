@@ -19,12 +19,13 @@ from fsva.clock import FakeClock
 from fsva.dispatcher.auth import KEY_HEADER
 from fsva.dispatcher.registry import Registry
 from fsva.dispatcher.server import Dispatcher
+from fsva.testing import TEST_WORKER_KEY, open_roster
 
 KEY = "k"
 
 
 async def _connect(c: TestClient[Any, Any], worker_id: str, **fields: Any) -> aiohttp.ClientWebSocketResponse:
-    ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: KEY})
+    ws = await c.ws_connect("/v1/workers", headers={KEY_HEADER: TEST_WORKER_KEY})
     msg = {
         "type": "register",
         "worker_id": worker_id,
@@ -50,7 +51,7 @@ async def _registered(d: Dispatcher, worker_id: str) -> None:
 
 @pytest.mark.parametrize("capacity", [-1, 257, 10**9, "many", None, 1.5, True])
 async def test_a_register_with_a_capacity_outside_0_to_256_is_refused(capacity: object) -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1", capacity=capacity)
         assert await _closed_with(ws) in (WSCloseCode.POLICY_VIOLATION, WSCloseCode.UNSUPPORTED_DATA)
@@ -59,7 +60,7 @@ async def test_a_register_with_a_capacity_outside_0_to_256_is_refused(capacity: 
 
 @pytest.mark.parametrize("capacity", [0, 1, 8, 256])
 async def test_a_register_with_a_capacity_inside_the_range_is_kept(capacity: int) -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1", capacity=capacity)
         await _registered(d, "w1")
@@ -84,13 +85,13 @@ async def _ask_w1_while_w2_answers(d: Dispatcher, w2_reply_type: str) -> tuple[A
 
 
 async def test_another_worker_cannot_answer_a_reserve_that_was_sent_to_a_different_worker() -> None:
-    d = Dispatcher(KEY, reserve_timeout_s=0.3)
+    d = Dispatcher(KEY, open_roster(), reserve_timeout_s=0.3)
     result, _ = await _ask_w1_while_w2_answers(d, "reserved")
     assert result is None  # w1 never answered: the call is not placed on w1 because w2 said so
 
 
 async def test_a_new_socket_of_the_same_worker_id_cannot_answer_a_reserve_sent_on_the_old_one() -> None:
-    d = Dispatcher(KEY, reserve_timeout_s=0.3)
+    d = Dispatcher(KEY, open_roster(), reserve_timeout_s=0.3)
     async with TestClient(TestServer(d.app())) as c:
         old = await _connect(c, "w1")
         await _registered(d, "w1")
@@ -105,7 +106,7 @@ async def test_a_new_socket_of_the_same_worker_id_cannot_answer_a_reserve_sent_o
 
 
 async def test_the_reserve_request_id_cannot_be_guessed_from_a_counter() -> None:
-    d = Dispatcher(KEY, reserve_timeout_s=0.2)
+    d = Dispatcher(KEY, open_roster(), reserve_timeout_s=0.2)
     _, first = await _ask_w1_while_w2_answers(d, "refused")
     _, second = await _ask_w1_while_w2_answers(d, "refused")
     assert first != second and len(first) >= 16 and not re.fullmatch(r"r\d+", first)
@@ -172,7 +173,7 @@ def test_a_restart_under_the_same_id_after_the_old_socket_closed_is_placeable_ag
 
 
 async def test_one_socket_cannot_register_a_second_worker_id() -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1")
         await _registered(d, "w1")
@@ -184,7 +185,7 @@ async def test_one_socket_cannot_register_a_second_worker_id() -> None:
 
 
 async def test_the_same_socket_may_register_its_own_worker_id_again() -> None:
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1")
         await _registered(d, "w1")
@@ -210,7 +211,7 @@ async def test_the_control_socket_sends_its_own_pings(monkeypatch: pytest.Monkey
         return real(**kw)
 
     monkeypatch.setattr("fsva.dispatcher.server.web.WebSocketResponse", spy)
-    d = Dispatcher(KEY)
+    d = Dispatcher(KEY, open_roster())
     async with TestClient(TestServer(d.app())) as c:
         ws = await _connect(c, "w1")
         await _registered(d, "w1")
