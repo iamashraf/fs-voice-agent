@@ -69,6 +69,12 @@ def test_the_two_real_scripts_agree_on_every_start_option_not_only_the_link_ones
     ) == start_line_options("fsva_direct.lua", (SCRIPTS / "fsva_direct.lua").read_text())
 
 
+def test_the_start_command_in_place_lua_actually_uses_the_options_it_defines() -> None:
+    text = (SCRIPTS / "fsva_place.lua").read_text()
+    starts = [ln for ln in text.splitlines() if "executeString(" in ln and '" start "' in ln]
+    assert len(starts) == 1 and "START_OPTS" in starts[0]  # the anchor is the assignment, not its use
+
+
 def test_the_samples_parse_and_the_parser_reads_the_start_command_only() -> None:
     assert lua_link_options("fsva_place.lua", PLACE) == EARSHOT_LINK
     assert lua_link_options("fsva_direct.lua", DIRECT) == EARSHOT_LINK

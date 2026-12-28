@@ -46,6 +46,8 @@ def gap_fill_max_frames(seconds: float) -> int:
 
 
 def _without_comments(text: str) -> str:
+    # Handles line comments and level-0 block comments (--[[ ]]) only. Not handled: --[==[ ]==] blocks and a "--"
+    # inside a string. None exist in the two scripts today; the real-script tests would fail if one appeared.
     return re.sub(r"--[^\n]*", "", re.sub(r"--\[\[.*?\]\]", "", text, flags=re.S))
 
 

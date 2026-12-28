@@ -93,7 +93,17 @@ async def test_a_failing_call_action_logs_the_exception_type_not_its_text(
 def _logged(records: list[logging.LogRecord]) -> str:
     """What a log reader sees: each message and its structured fields. Not the record's own clock and ids
     (created, msecs, process, thread): a number such as 1001 can turn up in those by chance."""
-    return "\n".join(r.getMessage() + " " + repr(r.__dict__.get("fsva_fields", "")) for r in records)
+    fmt = logging.Formatter()
+    return "\n".join(
+        r.getMessage()
+        + " "
+        + repr(r.__dict__.get("fsva_fields", ""))
+        + " "
+        + (fmt.formatException(r.exc_info) if r.exc_info else "")
+        + " "
+        + (r.exc_text or "")
+        for r in records
+    )
 
 
 def test_the_logged_text_ignores_the_records_own_clock_and_ids_but_not_a_field_value() -> None:
@@ -101,3 +111,12 @@ def test_the_logged_text_ignores_the_records_own_clock_and_ids_but_not_a_field_v
     leaky = logging.makeLogRecord({"msg": "x", "fsva_fields": {"destination": "1001"}})
     assert "1001" not in _logged([clean])
     assert "1001" in _logged([leaky])
+    try:
+        raise RuntimeError("bad destination 1001")
+    except RuntimeError:
+        import sys
+
+        raised = logging.makeLogRecord({"msg": "x", "exc_info": sys.exc_info()})
+    assert "1001" in _logged([raised])
+    assert "1001" in _logged([logging.makeLogRecord({"msg": "x", "exc_text": "Traceback ... 1001"})])
+    assert "1001" in _logged([logging.makeLogRecord({"msg": "dest 1001"})])
