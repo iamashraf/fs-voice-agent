@@ -10,8 +10,10 @@ local agent = session:getVariable("fsva_agent") or "support"
 local START_OPTS = "proto=twilio dtmf=on vad=on commands=transfer,hangup "
   .. "connect_timeout=2 liveness=5 ping=1 reconnect_deadline=3"
 
+-- A peer chooses its Call-ID, so charset-check and cap it before it reaches a log line.
+local function safe_id(v) return (tostring(v or ""):sub(1, 128):gsub("[^%w%.%-_@:]", "?")) end
 -- Joins this call's Kamailio line (Call-ID) to the uuid the dispatcher and worker log.
-freeswitch.consoleLog("info", "fsva_place " .. uuid .. " sip_call_id=" .. (session:getVariable("sip_call_id") or "") .. "\n")
+freeswitch.consoleLog("info", "fsva_place " .. uuid .. " sip_call_id=" .. safe_id(session:getVariable("sip_call_id")) .. "\n")
 
 local function log(level, msg)
   freeswitch.consoleLog(level, "fsva_place " .. uuid .. " " .. msg .. "\n")

@@ -3,7 +3,9 @@
 -- would make FreeSWITCH log it at INFO. Never log the worker token.
 local uuid = session:get_uuid()
 local api = freeswitch.API()
-freeswitch.consoleLog("info", "fsva_direct " .. uuid .. " sip_call_id=" .. (session:getVariable("sip_call_id") or "") .. "\n")
+-- A peer chooses its Call-ID, so charset-check and cap it before it reaches a log line.
+local function safe_id(v) return (tostring(v or ""):sub(1, 128):gsub("[^%w%.%-_@:]", "?")) end
+freeswitch.consoleLog("info", "fsva_direct " .. uuid .. " sip_call_id=" .. safe_id(session:getVariable("sip_call_id")) .. "\n")
 
 local url = freeswitch.getGlobalVariable("fsva_worker_url") or ""
 local token = freeswitch.getGlobalVariable("fsva_worker_token") or ""

@@ -50,9 +50,38 @@ def test_kamailio_front_is_opt_in_hardened_and_loopback_only() -> None:
 
 
 def test_every_hop_logs_the_sip_call_id_so_a_call_can_be_traced() -> None:
-    assert "$ci" in (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    assert "$(ci{" in (ROOT / "kamailio" / "kamailio.cfg").read_text()
     for name in ("fsva_place.lua", "fsva_direct.lua"):
         assert "sip_call_id" in (ROOT / "freeswitch" / "scripts" / name).read_text(), name
+
+
+LUA_SAFE_ID = 'local function safe_id(v) return (tostring(v or ""):sub(1, 128):gsub("[^%w%.%-_@:]", "?")) end'
+HOSTILE = "abc123@10.0.0.1\r\n INFO fake-line uuid=evil \x1b[31m%s${jndi:x}" + "z" * 300
+
+
+def _lua_class_to_python(lua_class: str) -> str:
+    return lua_class.replace("%w", "A-Za-z0-9").replace("%.", "\\.").replace("%-", "\\-")
+
+
+@pytest.mark.parametrize("name", ["fsva_place.lua", "fsva_direct.lua"])
+def test_lua_scripts_charset_check_and_cap_the_call_id_before_logging_it(name: str) -> None:
+    src = (ROOT / "freeswitch" / "scripts" / name).read_text()
+    assert LUA_SAFE_ID in src, name
+    assert 'sip_call_id=" .. safe_id(session:getVariable("sip_call_id"))' in src, name
+    assert 'sip_call_id=" .. (session' not in src, name  # no raw value reaches the log
+    cls = re.search(r'gsub\("(\[\^[^"]+\])"', src)
+    assert cls is not None
+    out = re.sub(_lua_class_to_python(cls.group(1)), "?", HOSTILE[:128])
+    assert re.fullmatch(r"[A-Za-z0-9.@_:?-]{1,128}", out) and "\n" not in out and "\x1b" not in out
+
+
+def test_kamailio_charset_checks_and_caps_the_call_id_before_logging_it() -> None:
+    cfg = (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    assert "callid=$ci" not in cfg  # the raw value
+    m = re.search(r"callid=\$\(ci\{s\.substr,0,128\}\{re\.subst,/(\[\^[^/]+\])/\?/g\}\)", cfg)
+    assert m is not None
+    out = re.sub(m.group(1), "?", HOSTILE[:128])
+    assert re.fullmatch(r"[A-Za-z0-9.@_:?-]{1,128}", out) and "\n" not in out and "\x1b" not in out
 
 
 def test_kamailio_cfg_parses_in_the_image() -> None:
