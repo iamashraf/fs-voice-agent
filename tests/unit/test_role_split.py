@@ -125,7 +125,7 @@ async def test_refused_worker_keys_log_one_line_with_the_remote_address_at_most_
 def test_a_worker_needs_its_own_long_key_to_start() -> None:
     assert worker_key({"FSVA_WORKER_KEY": "k" * 32}) == "k" * 32
     for env in ({}, {"FSVA_WORKER_KEY": ""}, {"FSVA_WORKER_KEY": "k" * 31}):
-        with pytest.raises(SystemExit, match="FSVA_WORKER_KEY"):
+        with pytest.raises(SystemExit, match=r"FSVA_WORKER_KEY.*A-Z a-z 0-9 \. _ ~ -"):
             worker_key(env)
     # The FreeSWITCH key is not a fallback: a worker never reads it.
     with pytest.raises(SystemExit):

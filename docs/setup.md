@@ -49,7 +49,9 @@ podman compose logs worker-real | grep providers    # stt=whisper:base.en llm=ol
 - Upgrading an older `.env`: run `scripts/init_env.sh` again. It adds the two worker keys and writes `roster.json`. Then recreate every service. An old worker image against a new dispatcher gets 401 in a loop, and the only sign is `fsva_dispatcher_worker_auth_refused_total` and one log line per 10 s.
 - The dispatcher reads the roster once at start. After a rerun, restart the dispatcher.
 - No two secrets may be equal, and each may hold only letters, digits and `- _ . ~`. The script refuses anything else and names the variable.
-- One worker process per roster entry. A second process with the same key takes the id over and the first is closed (code 4001).
+- One worker process per roster entry. A second process with the same key takes the id over and the first is closed (code 4001). The closed worker waits 2.5 to 30 s before it tries again (5 to 30 s, halved at worst by jitter), so two processes with one key slow down instead of fighting.
+- The id is owned by a socket, not by the epoch number. The epoch only counts the registers and shows up in logs. A stolen worker key is a stolen worker identity: whoever holds it can take the id over. The fix is to rotate: put a new key in `.env`, run `scripts/init_env.sh`, restart the dispatcher and that worker.
+- If `init_env.sh` refuses a run, it may already have added missing worker keys to `.env`. It says so.
 
 ## If it does not start
 

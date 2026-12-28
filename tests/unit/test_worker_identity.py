@@ -9,9 +9,11 @@ import json
 from typing import Any
 
 import aiohttp
+import pytest
 from aiohttp import WSCloseCode
 from aiohttp.test_utils import TestClient, TestServer
 
+from fsva.clock import FakeClock
 from fsva.dispatcher.auth import KEY_HEADER
 from fsva.dispatcher.roster import Roster, RosterEntry
 from fsva.dispatcher.server import REPLACED_CLOSE_CODE, Dispatcher
@@ -144,3 +146,131 @@ async def test_a_restarted_worker_with_nothing_running_frees_every_reservation_a
         await _open(c, "w1")  # no reserved, no calls
         await _until(lambda: d.registry.workers["w1"].epoch == 2)
         assert d.registry.reservations == {}
+
+
+async def test_a_mute_old_socket_does_not_hold_up_the_takeover_and_its_pending_reserve_is_an_error() -> None:
+    d = _d()
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")  # never read again: it will not answer the close frame
+        await _until(lambda: "w1" in d.registry.workers)
+        old_server_ws = d._sockets["w1"]
+        hang = asyncio.Event()
+
+        async def mute_close(**_: Any) -> bool:  # a peer that never answers the close frame
+            await hang.wait()
+            return True
+
+        old_server_ws.close = mute_close  # type: ignore[method-assign]
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        d._pending[(id(old_server_ws), "r1")] = fut
+        new = await _open(c, "w1")
+        await _until(lambda: d.registry.workers["w1"].epoch == 2)
+        await new.send_str(json.dumps({"type": "heartbeat", "calls": ["c-1"]}))
+        await _until(
+            lambda: "c-1" in d.registry.workers["w1"].calls
+        )  # applied while the old socket is still open
+        assert fut.done() and isinstance(fut.exception(), ConnectionError)  # place() reads this as "error"
+        hang.set()
+
+
+def _small_roster(max_capacity: int = 4) -> Roster:
+    digest = hashlib.sha256(worker_key_for("w1").encode()).hexdigest()
+    return Roster([RosterEntry("w1", digest, "ws://w1/e", ("support",), max_capacity)])
+
+
+BAD_LISTS: list[Any] = [
+    ["c"] * 5,  # more than max_capacity (4) plus no reservations
+    [1, 2],
+    [""],
+    ["x" * 65],
+    "abc",
+    [["nested"]],
+    [None],
+]
+
+
+@pytest.mark.parametrize("bad", BAD_LISTS)
+@pytest.mark.parametrize("field", ["calls", "reserved"])
+async def test_a_register_with_a_bad_calls_or_reserved_list_is_closed_with_1008(bad: Any, field: str) -> None:
+    d = Dispatcher(PLACE_KEY, _small_roster())
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _open(c, "w1", **{field: bad})
+        assert await _close_code(ws) == WSCloseCode.POLICY_VIOLATION
+        assert d.registry.workers == {}
+
+
+@pytest.mark.parametrize("bad", BAD_LISTS)
+async def test_a_heartbeat_with_a_bad_calls_list_is_closed_with_1008_and_changes_nothing(bad: Any) -> None:
+    d = Dispatcher(PLACE_KEY, _small_roster())
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _open(c, "w1", calls=["ok-1"])
+        await _until(lambda: "w1" in d.registry.workers)
+        await ws.send_str(json.dumps({"type": "heartbeat", "calls": bad}))
+        assert await _close_code(ws) == WSCloseCode.POLICY_VIOLATION
+        assert d.registry.workers["w1"].calls == {"ok-1"}
+
+
+async def test_the_list_bound_is_max_capacity_plus_the_reservations_the_dispatcher_holds_for_that_worker() -> (
+    None
+):
+    d = Dispatcher(PLACE_KEY, _small_roster(4))
+    async with TestClient(TestServer(d.app())) as c:
+        ws = await _open(c, "w1", calls=["a", "b", "c", "d"])  # exactly max_capacity: fine
+        await _until(lambda: "w1" in d.registry.workers)
+        d.registry.reserve("r-1", "w1", "support", "t", id(d._sockets["w1"]))
+        d.registry.reserve("r-2", "w1", "support", "t", id(d._sockets["w1"]))
+        await ws.send_str(json.dumps({"type": "heartbeat", "calls": ["a", "b", "c", "d", "e", "f"]}))  # 4 + 2
+        await _until(lambda: len(d.registry.workers["w1"].calls) == 6)
+        assert not ws.closed
+
+
+async def test_a_moved_reservation_keeps_its_expiry_so_a_takeover_does_not_extend_its_life() -> None:
+    clock = FakeClock()
+    d = Dispatcher(PLACE_KEY, open_roster("w1"), clock=clock)
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")
+        await _until(lambda: "w1" in d.registry.workers)
+        r = d.registry.reserve("kept", "w1", "support", "t", id(d._sockets["w1"]))
+        await clock.advance(3)
+        await _open(c, "w1", reserved=["kept"])
+        await _until(lambda: d.registry.workers["w1"].epoch == 2)
+        assert d.registry.reservations["kept"].expires_at == r.expires_at
+
+
+async def test_a_clamped_capacity_is_logged_once_per_register_and_a_normal_one_is_not(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("INFO")
+    d = Dispatcher(PLACE_KEY, _small_roster(4))
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1", capacity=4)
+        await _until(lambda: "w1" in d.registry.workers)
+        assert "register_clamped" not in caplog.text
+        await _open(c, "w1", capacity=50)
+        await _until(lambda: d.registry.workers["w1"].epoch == 2)
+    lines = [r.getMessage() for r in caplog.records if "register_clamped" in r.getMessage()]
+    assert (
+        len(lines) == 1
+        and '"asked":50' in lines[0].replace(" ", "")
+        and '"allowed":4' in lines[0].replace(" ", "")
+    )
+
+
+async def test_takeovers_are_counted_every_time_but_logged_at_most_every_ten_seconds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("INFO")
+    clock = FakeClock()
+    d = Dispatcher(PLACE_KEY, open_roster("w1"), clock=clock)
+    async with TestClient(TestServer(d.app())) as c:
+        await _open(c, "w1")
+        await _until(lambda: "w1" in d.registry.workers)
+        for n in (2, 3, 4):
+            await _open(c, "w1")
+            await _until(lambda n=n: d.registry.workers["w1"].epoch == n)
+        assert "fsva_dispatcher_worker_replaced_total 3" in d.metrics.registry.render()
+        assert sum("worker_replaced" in r.getMessage() for r in caplog.records) == 1
+        await clock.advance(11)
+        await _open(c, "w1")
+        await _until(lambda: d.registry.workers["w1"].epoch == 5)
+        assert sum("worker_replaced" in r.getMessage() for r in caplog.records) == 2

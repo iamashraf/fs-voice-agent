@@ -10,12 +10,14 @@ umask 077
 tmp=$(mktemp .env.XXXXXX)  # same dir, so mv is an atomic rename: a crash never leaves a partial .env
 rtmp=$(mktemp roster.XXXXXX)
 trap 'rm -f "$tmp" "$rtmp"' EXIT
+added=0
 if [ -f .env ]; then
   cp .env "$tmp"
   for name in FSVA_WORKER_KEY_FAKE FSVA_WORKER_KEY_REAL; do
     grep -q "^$name=." "$tmp" && continue
     grep -v "^$name=\$" "$tmp" > "$tmp.n" && mv "$tmp.n" "$tmp"  # drop a blank line, then add a key
     printf '%s=%s\n' "$name" "$(rand)" >> "$tmp"
+    added=1
   done
   cmp -s .env "$tmp" && echo ".env exists, leaving it alone" || { mv "$tmp" .env; echo "added worker keys to .env"; }
 else
@@ -30,16 +32,21 @@ else
   echo "wrote .env (mode 600) with fresh secrets"
 fi
 value() { sed -n "s/^$1=//p" .env | head -n 1; }
+fail() {
+  echo "$1" >&2
+  [ "$added" = 0 ] || echo "(missing worker keys were already added to .env before this check)" >&2
+  exit 1
+}
 fake=$(value FSVA_WORKER_KEY_FAKE)
 real=$(value FSVA_WORKER_KEY_REAL)
 # Every secret: only A-Z a-z 0-9 . _ ~ - (a quote, space, CR or slash would be hashed but cut by compose or XML).
 names="FSVA_ESL_PASSWORD FSVA_ESL_KEY FSVA_DISPATCHER_KEY FSVA_WORKER_TOKEN FSVA_WORKER_KEY_FAKE FSVA_WORKER_KEY_REAL"
 for n in $names; do
   v=$(value "$n")
-  case "$v" in *[!A-Za-z0-9._~-]*) echo "$n in .env has a character outside A-Z a-z 0-9 . _ ~ - (a quote, space, CRLF line end or slash)" >&2; exit 1 ;; esac
+  case "$v" in *[!A-Za-z0-9._~-]*) fail "$n in .env has a character outside A-Z a-z 0-9 . _ ~ - (a quote, space, CRLF line end or slash)" ;; esac
 done
 for k in "$fake" "$real"; do
-  [ "${#k}" -ge 32 ] || { echo "worker keys in .env must be at least 32 characters" >&2; exit 1; }
+  [ "${#k}" -ge 32 ] || fail "worker keys in .env must be at least 32 characters"
 done
 # No two secrets may be equal: a worker key equal to the FreeSWITCH key would open both doors.
 for a in $names; do
@@ -47,7 +54,7 @@ for a in $names; do
   [ -n "$va" ] || continue
   for b in $names; do
     [ "$a" != "$b" ] || continue
-    [ "$va" != "$(value "$b")" ] || { echo "$a and $b in .env are equal: every secret needs its own value" >&2; exit 1; }
+    [ "$va" != "$(value "$b")" ] || fail "$a and $b in .env are equal: every secret needs its own value"
   done
 done
 printf '{"workers":[\n{"worker_id":"worker","key_sha256":"%s","address":"ws://worker:8765/earshot","agents":["support"],"max_capacity":64},\n{"worker_id":"worker-real","key_sha256":"%s","address":"ws://worker:8765/earshot","agents":["support"],"max_capacity":64}\n]}\n' \

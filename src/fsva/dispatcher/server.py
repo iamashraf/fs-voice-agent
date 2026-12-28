@@ -35,6 +35,8 @@ def valid_ids(call_uuid: str, agent: str) -> bool:
     return bool(_UUID.match(call_uuid) and _AGENT.match(agent))
 
 
+LOG_EVERY_S = 10.0
+MAX_ID_CHARS = 64
 WS_HEARTBEAT_S = 5.0  # a worker sends every 2 s; the server pings too so a half-open socket is dropped
 
 
@@ -58,7 +60,10 @@ class Dispatcher:
         self.metrics = DispatcherMetrics()
         self.registry.on_expired = lambda n: self.metrics.expired.inc(n)
         self._clock = clock or RealClock()
-        self._refused_logged_at = -1e9
+        self._logged_at: dict[
+            str, float
+        ] = {}  # event name -> last time logged (names are ours, never a client's)
+        self._closing: set[asyncio.Task[None]] = set()
         self._reserve_timeout = reserve_timeout_s
         self._sockets: dict[str, web.WebSocketResponse] = {}
         self._pending: dict[
@@ -82,14 +87,46 @@ class Dispatcher:
     def _authorized(self, request: web.Request) -> bool:
         return same_secret(request.headers.get(KEY_HEADER, ""), self._key)
 
+    def _log_limited(self, event: str, **fields: Any) -> None:
+        """One line per event name per 10 s: a flood of refusals or takeovers cannot fill the log."""
+        now = self._clock.now()
+        if now - self._logged_at.get(event, -1e9) >= LOG_EVERY_S:
+            self._logged_at[event] = now
+            log_event(self._log, event, **fields)
+
+    def _id_list(self, value: object, worker_id: str, limit: int) -> list[str] | None:
+        """A list of call ids, or None. Each is text of 1 to 64 characters; the list is no longer than the
+        worker's max capacity plus the reservations this dispatcher holds for it."""
+        held = sum(1 for r in self.registry.reservations.values() if r.worker_id == worker_id)
+        if not isinstance(value, list) or len(value) > limit + held:
+            return None
+        if not all(isinstance(v, str) and 1 <= len(v) <= MAX_ID_CHARS for v in value):
+            return None
+        return list(value)
+
+    async def _lists_pass(
+        self, ws: web.WebSocketResponse, entry: RosterEntry, kind: object, data: dict[str, Any]
+    ) -> bool:
+        """Register and heartbeat carry call-id lists. A bad one closes the socket with 1008."""
+        if kind not in ("register", "heartbeat"):
+            return True
+        for field in ("calls", "reserved"):
+            if field in data:
+                ids = self._id_list(data[field], entry.worker_id, entry.max_capacity)
+                if ids is None:
+                    log_event(
+                        self._log, "register_refused", worker_id=entry.worker_id, why="lists", kind=kind
+                    )
+                    await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"bad call list")
+                    return False
+                data[field] = ids
+        return True
+
     def _worker_entry(self, request: web.Request) -> RosterEntry | None:
         entry = self._roster.match(request.headers.get(KEY_HEADER, ""))
         if entry is None:
             self.metrics.worker_auth_refused.inc()  # no label: a client chooses nothing that is counted
-            now = self._clock.now()
-            if now - self._refused_logged_at >= 10.0:  # one line per 10 s: a flood cannot fill the log
-                self._refused_logged_at = now
-                log_event(self._log, "worker_auth_refused", remote=request.remote)
+            self._log_limited("worker_auth_refused", remote=request.remote)
         return entry
 
     async def _metrics(self, request: web.Request) -> web.Response:
@@ -185,12 +222,9 @@ class Dispatcher:
                     break
                 data: dict[str, Any] = json.loads(msg.data)
                 kind = data.get("type")
+                if not await self._lists_pass(ws, entry, kind, data):
+                    break
                 if kind == "register":
-                    claimed = data.get("worker_id", entry.worker_id)
-                    if claimed != entry.worker_id:  # the key says who this is
-                        log_event(self._log, "register_refused", worker_id=entry.worker_id, why="identity")
-                        await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"not this key's worker id")
-                        break
                     if not await self._register(ws, entry, data):
                         break
                     worker_id = entry.worker_id
@@ -211,6 +245,10 @@ class Dispatcher:
         """False (and the socket closed) when the register is refused. Id, address, agents and capacity limits
         come from the roster; the message may only narrow them."""
         worker_id = entry.worker_id
+        if data.get("worker_id", worker_id) != worker_id:  # the key says who this is
+            log_event(self._log, "register_refused", worker_id=worker_id, why="identity")
+            await ws.close(code=WSCloseCode.POLICY_VIOLATION, message=b"not this key's worker id")
+            return False
         capacity = data.get("capacity", 1)
         if type(capacity) is not int or not 0 <= capacity <= MAX_WORKER_CAPACITY:
             log_event(self._log, "register_refused", worker_id=worker_id, why="capacity")
@@ -219,11 +257,14 @@ class Dispatcher:
         said = data.get("agents")
         agents = set(entry.agents) if said is None else set(entry.agents) & {str(a) for a in said}
         old = self._sockets.get(worker_id)
+        allowed = min(capacity, entry.max_capacity)
+        if allowed < capacity:
+            self._log_limited("register_clamped", worker_id=worker_id, asked=capacity, allowed=allowed)
         self.registry.register(
             worker_id,
             entry.address,
             agents,
-            min(capacity, entry.max_capacity),
+            allowed,
             set(data.get("calls", [])),
             set(data.get("reserved", [])),
             id(ws),
@@ -238,9 +279,20 @@ class Dispatcher:
         )
         if old is not None and old is not ws and not old.closed:
             self.metrics.worker_replaced.inc()
-            log_event(self._log, "worker_replaced", worker_id=worker_id)
-            await old.close(code=REPLACED_CLOSE_CODE, message=b"replaced by a new register")
+            self._log_limited("worker_replaced", worker_id=worker_id)
+            for (sock, _), fut in list(
+                self._pending.items()
+            ):  # a reserve on the old socket will never be answered
+                if sock == id(old) and not fut.done():
+                    fut.set_exception(ConnectionError("worker socket replaced"))
+            # Not awaited: a mute old client would hold the close handshake open and stall this new socket.
+            task = asyncio.create_task(self._close_replaced(old))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
         return True
+
+    async def _close_replaced(self, old: web.WebSocketResponse) -> None:
+        await old.close(code=REPLACED_CLOSE_CODE, message=b"replaced by a new register")
 
     def _on_worker_msg(
         self, worker_id: str, ws: web.WebSocketResponse, kind: object, data: dict[str, Any]

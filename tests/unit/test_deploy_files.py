@@ -347,3 +347,10 @@ def test_the_dispatcher_entry_point_never_imports_the_test_roster() -> None:
     assert "open_roster" not in (ROOT / "src" / "fsva" / "dispatcher" / "main.py").read_text()
     for p in (ROOT / "src" / "fsva" / "dispatcher").glob("*.py"):
         assert "fsva.testing" not in p.read_text(), p.name
+
+
+def test_a_refused_init_env_run_still_says_it_added_the_missing_keys_to_env_first(tmp_path: Path) -> None:
+    p = _init_env(tmp_path, 'FSVA_DISPATCHER_KEY="' + "a" * 48 + '"\n')
+    out = (p.stdout + p.stderr).decode()
+    assert p.returncode != 0 and "FSVA_DISPATCHER_KEY" in out
+    assert "already added" in out and "FSVA_WORKER_KEY_FAKE" in (tmp_path / ".env").read_text()

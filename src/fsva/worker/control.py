@@ -17,7 +17,9 @@ from fsva.metrics.log import LOGGER, log_event
 from fsva.worker.worker import Worker
 
 MAX_BACKOFF_S = 15.0
-REPLACED_MIN_BACKOFF_S = 5.0  # another process took this id: do not fight it in a tight loop
+REPLACED_MIN_BACKOFF_S = (
+    5.0  # another process took this id: do not fight it in a tight loop (jitter makes it 2.5 s)
+)
 REPLACED_MAX_BACKOFF_S = 30.0
 
 

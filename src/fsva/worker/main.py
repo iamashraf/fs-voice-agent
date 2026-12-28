@@ -40,7 +40,8 @@ def worker_key(env: Mapping[str, str]) -> str:
     key = env.get("FSVA_WORKER_KEY", "")
     if len(key) < MIN_KEY_CHARS or not KEY_CHARS.fullmatch(key):
         raise SystemExit(
-            f"FSVA_WORKER_KEY: need this worker's own key of at least {MIN_KEY_CHARS} characters (scripts/init_env.sh)"
+            f"FSVA_WORKER_KEY: need this worker's own key, at least {MIN_KEY_CHARS} characters of "
+            "A-Z a-z 0-9 . _ ~ - (scripts/init_env.sh)"
         )
     return key
 
